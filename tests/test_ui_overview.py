@@ -75,8 +75,13 @@ def test_overview_kpis_include_health_revision_tenant_and_topology():
     assert by_label["Tenant"]["value"] == "acme / core"
     assert by_label["Active model"]["value"] == "qwen"
     assert by_label["Reranker"]["value"] == "disabled"
-    assert by_label["Reranker"]["status"]["label"] == "disabled"
-    assert by_label["Tenant"]["status"]["tone"] == "neutral"
+    assert by_label["API health"]["status"]["label"] == "ready"
+    assert by_label["Config revision"]["status"]["label"] == "active"
+    assert by_label["Tenant"]["status"]["label"] == "RBAC on"
+    assert by_label["Tenant"]["status"]["tone"] == "success"
+    assert by_label["Active model"]["status"]["label"] == "ok"
+    assert by_label["Reranker"]["status"]["label"] == "off"
+    assert by_label["Evaluator"]["status"]["label"] == "ok"
     assert urlparse(by_label["Tenant"]["hint"]).hostname == "api.example.com"
 
 
@@ -94,7 +99,8 @@ def test_component_cards_are_structured_key_value_cards():
         {"llm": {"provider": "local", "api_key": "sk-secret"}, "retriever": "faiss"}
     )
     assert [card["title"] for card in cards] == ["Llm", "Retriever"]
-    assert {row["label"] for row in cards[0]["rows"]} == {"Provider", "Api Key"}
+    assert {row["label"] for row in cards[0]["rows"]} == {"provider", "api_key"}
+    assert all(card["description"] == "raw values hidden from cards" for card in cards)
     html = overview.component_cards_markdown(cards)
     assert '<section class="genai-card genai-section-card">' in html
     assert "sk-secret" not in html
@@ -112,6 +118,12 @@ def test_raw_detail_drawer_uses_labeled_redacted_expander():
     ready = _ready()
     drawer = overview.raw_detail_drawer(health, ready)
     assert drawer["expander_label"] == "Raw (redacted)"
+    assert drawer["note"] == "JSON is only available inside the expander."
+    assert [row["label"] for row in drawer["summary_rows"]] == [
+        "api_health",
+        "readiness",
+        "config_revision",
+    ]
     assert drawer["payload"]["health"]["nested"]["token"] == "[REDACTED]"
     assert drawer["payload"]["ready"]["config_revision"] == "rev-42"
 
@@ -168,10 +180,14 @@ def test_app_wires_overview_helpers_and_keeps_raw_payload_in_expander():
         if isinstance(node, ast.FunctionDef) and node.name == "screen_overview"
     )
     body = ast.get_source_segment(source, screen) or ""
+    assert "WIREFRAME_KPI_SECTION" in body
     assert "_render_kpi_strip(kpis)" in body
+    assert "WIREFRAME_COMPONENTS_SECTION" in body
     assert "component_cards_markdown(cards)" in body
     assert "raw_detail_drawer(health, ready)" in body
     assert "_render_detail_drawer(" in body
+    assert "_render_get_started(health.ok and ready.ok)" in body
+    assert "WIREFRAME_FOOTNOTE" in body
     assert "st.json(components" not in body
     assert "st.json(ready.data" not in body
     assert 'detail["expander_label"]' in body
@@ -179,8 +195,7 @@ def test_app_wires_overview_helpers_and_keeps_raw_payload_in_expander():
 
 def test_get_started_uses_structured_checklist_card():
     source = APP.read_text(encoding="utf-8")
-    assert "checklist_status(done, capabilities)" in source
-    assert "checklist_card_view(done, capabilities, statuses)" in source
+    assert "wireframe_checklist_card(done, capabilities)" in source
     assert 'checklist["card_markdown"]' in source
     start = source.index("def _render_get_started")
     end = source.index("def screen_overview")
