@@ -305,14 +305,29 @@ from ui.theme import (
 )
 from ui.tour import render_help_expander, render_tour, start_tour
 from ui.traces import (
+    WIREFRAME_COMPARE_HINT,
+    WIREFRAME_COMPARE_SECTION,
+    WIREFRAME_DRILLDOWN_SECTION,
+    WIREFRAME_EVIDENCE_SECTION,
+    WIREFRAME_GUARDRAILS_SECTION,
+    WIREFRAME_LOOKUP_SECTION,
+    WIREFRAME_TIMELINE_SECTION,
     build_timeline,
     build_waterfall,
     compare_highlight_markdown,
     redaction_safe_view,
-    span_filters,
     summary_card_markdown,
     trace_context,
     waterfall_markdown,
+    wireframe_compare_markdown,
+    wireframe_compare_rows,
+    wireframe_empty_state_markdown,
+    wireframe_guardrail_markdown,
+    wireframe_resilience_markdown,
+    wireframe_span_caption,
+)
+from ui.traces import (
+    WIREFRAME_FOOTNOTE as WIREFRAME_TRACE_FOOTNOTE,
 )
 from ui.trust_view import (
     action_markdown,
@@ -3633,9 +3648,11 @@ def _render_trace_view(trace: Dict[str, Any], *, key_prefix: str) -> None:
             f"OTel correlation: trace_id={otel.get('trace_id')} "
             f"span_id={otel.get('span_id')}"
         )
+    timeline = build_timeline(trace)
     waterfall = build_waterfall(trace)
     if waterfall:
-        st.subheader("Timeline / waterfall")
+        st.subheader(WIREFRAME_TIMELINE_SECTION)
+        st.caption("Timeline / waterfall")
         st.markdown(
             responsive_table_markdown(
                 waterfall,
@@ -3646,17 +3663,22 @@ def _render_trace_view(trace: Dict[str, Any], *, key_prefix: str) -> None:
             ),
             unsafe_allow_html=True,
         )
-        stages = span_filters(build_timeline(trace))
-        if stages:
-            st.caption("Spans: " + ", ".join(stages))
+        caption = wireframe_span_caption(trace, timeline)
+        if caption:
+            st.caption(caption)
     resilience = trace.get("resilience")
+    if not resilience:
+        observability = trace.get("observability")
+        if isinstance(observability, dict):
+            resilience = observability.get("resilience")
     if resilience:
-        st.markdown(resilience_summary_markdown(resilience), unsafe_allow_html=True)
+        st.markdown(wireframe_resilience_markdown(trace), unsafe_allow_html=True)
         with st.expander("Raw provider resilience", expanded=False):
             st.json(resilience)
     decisions = trace.get("guardrail_decisions") or []
     if decisions:
-        st.subheader("Guardrail decisions")
+        st.subheader(WIREFRAME_GUARDRAILS_SECTION)
+        st.markdown(wireframe_guardrail_markdown(trace), unsafe_allow_html=True)
         _render_guardrail_decisions(decisions)
     latency_detail = latency_rows(trace.get("latency", {}))
     if latency_detail:
@@ -3678,6 +3700,7 @@ def _render_trace_view(trace: Dict[str, Any], *, key_prefix: str) -> None:
             failure_type=str(trace.get("failure_type") or ""),
             key_prefix=f"trace::{key_prefix}",
         )
+    st.subheader(WIREFRAME_DRILLDOWN_SECTION)
     with st.expander(DETAIL_EXPANDER_LABEL, expanded=False):
         st.code(json.dumps(redaction_safe_view(trace), indent=2, default=str), language="json")
 
@@ -3716,9 +3739,9 @@ def _render_evidence_pack(
         generated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         annotation=annotation,
     )
-    st.subheader("Evidence pack")
+    st.subheader(WIREFRAME_EVIDENCE_SECTION)
     st.caption(
-        "Redacted JSON/Markdown bundle for incident review: summary, timeline, matching audit "
+        "Evidence pack: redacted JSON/Markdown bundle for incident review: summary, timeline, matching audit "
         "events, metrics scope and (when loaded) the comparison with the other request."
     )
     payload = json.dumps(pack, indent=2, default=str)
@@ -3744,6 +3767,7 @@ def _render_evidence_pack(
 
 def screen_traces() -> None:
     st.subheader("Traces")
+    st.caption(WIREFRAME_LOOKUP_SECTION)
     api = client()
     scope = _evidence_scope()
 
@@ -3777,6 +3801,8 @@ def screen_traces() -> None:
         st.error(primary_error)
     if compare_error and (compare or compare_autoload):
         st.error("Compare field: " + compare_error)
+    if not request_id:
+        st.markdown(wireframe_empty_state_markdown(), unsafe_allow_html=True)
 
     want_compare = bool(compare_request_id) and not compare_error and (
         compare or compare_autoload
@@ -3808,26 +3834,31 @@ def screen_traces() -> None:
         if require_ok(result):
             secondary = result.data
             comparison_rows = diff_traces(primary, secondary)
-            st.subheader("Compare requests")
+            highlights = changed_rows(comparison_rows)
+            st.subheader(WIREFRAME_COMPARE_SECTION)
+            st.caption(WIREFRAME_COMPARE_HINT)
+            st.markdown(
+                wireframe_compare_markdown(wireframe_compare_rows(primary, secondary)),
+                unsafe_allow_html=True,
+            )
             left, right = st.columns(2)
             _render_trace_summary_card(left, primary)
             _render_trace_summary_card(right, secondary)
-            highlights = changed_rows(comparison_rows)
             st.caption(
                 f"{len(highlights)} meaningful difference(s) across "
                 f"{len(comparison_rows)} compared metrics."
             )
-            st.markdown(
-                responsive_table_markdown(
-                    highlights,
-                    table_markdown=compare_highlight_markdown(highlights),
-                    title_columns=["metric"],
-                    class_name="trace-compare",
-                    screen="traces",
-                ),
-                unsafe_allow_html=True,
-            )
             with st.expander("All compared metrics", expanded=False):
+                st.markdown(
+                    responsive_table_markdown(
+                        highlights,
+                        table_markdown=compare_highlight_markdown(highlights),
+                        title_columns=["metric"],
+                        class_name="trace-compare",
+                        screen="traces",
+                    ),
+                    unsafe_allow_html=True,
+                )
                 st.markdown(
                     responsive_table_markdown(
                         comparison_rows,
@@ -3849,6 +3880,7 @@ def screen_traces() -> None:
             annotation=_annotation_for(primary.get("request_id") or request_id),
         )
 
+    st.caption(WIREFRAME_TRACE_FOOTNOTE)
     _render_saved_views("traces")
 
 

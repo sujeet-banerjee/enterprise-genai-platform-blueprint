@@ -16,10 +16,29 @@ from ui.components import (
     format_count,
     format_duration_ms,
     key_value_markdown,
+    key_value_rows,
     kpi_model,
     kpi_strip_markdown,
     section_card_markdown,
     section_card_model,
+)
+
+WIREFRAME_LOOKUP_SECTION = "Request lookup"
+WIREFRAME_TIMELINE_SECTION = "Timeline / waterfall"
+WIREFRAME_COMPARE_SECTION = "Compare requests"
+WIREFRAME_COMPARE_HINT = "Highlights first; all compared metrics behind expander"
+WIREFRAME_GUARDRAILS_SECTION = "Guardrail decisions"
+WIREFRAME_RESILIENCE_SECTION = "Provider resilience"
+WIREFRAME_DRILLDOWN_SECTION = "Drill-down"
+WIREFRAME_EVIDENCE_SECTION = "Evidence pack"
+WIREFRAME_SPAN_LABEL = "Spans"
+WIREFRAME_EMPTY_STATE = (
+    "No trace loaded. Enter a request id to inspect an existing trace; "
+    "advanced trace payload fields remain backend issue #311."
+)
+WIREFRAME_FOOTNOTE = (
+    "Pure helpers in ui/traces.py; raw trace/evidence only in labeled expanders; "
+    "cross-links preserved."
 )
 
 STAGE_ORDER = [
@@ -237,6 +256,21 @@ def summary_badges(summary: Mapping[str, Any]) -> List[Dict[str, Any]]:
     return badges
 
 
+def wireframe_summary_rows(trace: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    summary = trace_summary_view(trace)
+    return [
+        {"label": "Request id", "value": summary["request_id"] or "-", "sensitive": False},
+        {"label": "Tenant", "value": summary["tenant"] or "-", "sensitive": False},
+        {"label": "Workspace", "value": summary["workspace"] or "-", "sensitive": False},
+        {"label": "App", "value": summary["app"] or "-", "sensitive": False},
+        {"label": "User", "value": summary["user"] or "-", "sensitive": False},
+        {"label": "trace_id", "value": summary["otel_trace_id"] or "-", "sensitive": False},
+        {"label": "span_id", "value": summary["otel_span_id"] or "-", "sensitive": False},
+        {"label": "Failure type", "value": summary["failure_type"] or "-", "sensitive": False},
+        {"label": "Failure tags", "value": summary["failure_tags"] or "-", "sensitive": False},
+    ]
+
+
 def summary_card_markdown(trace: Mapping[str, Any]) -> str:
     summary = trace_summary_view(trace)
     badges = summary_badges(summary)
@@ -251,16 +285,7 @@ def summary_card_markdown(trace: Mapping[str, Any]) -> str:
             kpi_model("Documents", format_count(summary["documents"])),
         ]
     )
-    details = key_value_markdown(
-        [
-            {"label": "Request id", "value": summary["request_id"] or "-", "sensitive": False},
-            {"label": "Tenant", "value": summary["tenant"] or "-", "sensitive": False},
-            {"label": "Workspace", "value": summary["workspace"] or "-", "sensitive": False},
-            {"label": "App", "value": summary["app"] or "-", "sensitive": False},
-            {"label": "Failure type", "value": summary["failure_type"] or "-", "sensitive": False},
-            {"label": "Failure tags", "value": summary["failure_tags"] or "-", "sensitive": False},
-        ]
-    )
+    details = key_value_markdown(wireframe_summary_rows(trace))
     description = f"{summary['request_id'] or 'request'} · {summary['status']}"
     return section_card_markdown(
         section_card_model("Request summary", description, badges_html + kpis + details)
@@ -332,6 +357,221 @@ def compare_highlight_markdown(rows: Sequence[Mapping[str, Any]]) -> str:
 
 def span_filters(timeline: List[Mapping[str, Any]]) -> List[str]:
     return [str(r.get("stage")) for r in timeline if r.get("stage")]
+
+
+def wireframe_span_caption(
+    trace: Mapping[str, Any],
+    timeline: Optional[List[Mapping[str, Any]]] = None,
+) -> str:
+    rows = timeline if timeline is not None else build_timeline(trace)
+    stages = span_filters(rows)
+    if not stages:
+        return ""
+    return f"{WIREFRAME_SPAN_LABEL}: " + ", ".join(stages)
+
+
+def wireframe_guardrail_badges(trace: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    decisions = trace.get("guardrail_decisions") or []
+    if not isinstance(decisions, Sequence) or isinstance(decisions, (str, bytes)):
+        return []
+    badges: List[Dict[str, Any]] = []
+    for decision in decisions:
+        if not isinstance(decision, Mapping):
+            continue
+        name = str(decision.get("guardrail") or "guardrail")
+        result = str(decision.get("decision") or "unknown")
+        badges.append(badge_model(result, f"{name}: {result}"))
+    return badges
+
+
+def wireframe_guardrail_markdown(trace: Mapping[str, Any]) -> str:
+    badges = wireframe_guardrail_badges(trace)
+    if not badges:
+        return '<div class="genai-card genai-muted">No guardrail decisions on this request.</div>'
+    body = '<div class="genai-query-badges">' + "".join(
+        badge_markdown(badge) for badge in badges
+    ) + "</div>"
+    return section_card_markdown(
+        section_card_model(
+            WIREFRAME_GUARDRAILS_SECTION,
+            "Curated decisions; the complete trace stays in the labeled expander.",
+            body,
+        )
+    )
+
+
+def wireframe_resilience_rows(trace: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    resilience = trace.get("resilience")
+    if not isinstance(resilience, Mapping):
+        observability = trace.get("observability")
+        resilience = (
+            observability.get("resilience")
+            if isinstance(observability, Mapping)
+            else None
+        )
+    if not isinstance(resilience, Mapping):
+        return []
+    tags = resilience.get("tags") or []
+    values = {
+        "served_by": resilience.get("served_by") or "-",
+        "attempts": resilience.get("attempts") if resilience.get("attempts") is not None else "-",
+        "retries": resilience.get("retries") if resilience.get("retries") is not None else "-",
+        "failovers": (
+            resilience.get("failovers") if resilience.get("failovers") is not None else "-"
+        ),
+        "breaker_opens": (
+            resilience.get("breaker_opens")
+            if resilience.get("breaker_opens") is not None
+            else "-"
+        ),
+        "tags": ", ".join(str(tag) for tag in tags) if isinstance(tags, Sequence) else "-",
+    }
+    return key_value_rows(values, labels={key: key for key in values}, redact=False)
+
+
+def wireframe_resilience_markdown(trace: Mapping[str, Any]) -> str:
+    rows = wireframe_resilience_rows(trace)
+    if not rows:
+        return '<div class="genai-card genai-muted">No provider resilience recorded on this request.</div>'
+    return key_value_markdown(
+        rows,
+        title=WIREFRAME_RESILIENCE_SECTION,
+        description="Curated fields; the complete payload stays in the labeled expander.",
+    )
+
+
+def _wireframe_stage_ms(trace: Mapping[str, Any], stage: str) -> Optional[float]:
+    latency = trace.get("latency")
+    if not isinstance(latency, Mapping):
+        return None
+    stages = latency.get("stages")
+    if not isinstance(stages, Mapping):
+        return None
+    info = stages.get(stage)
+    return _num(info.get("ms")) if isinstance(info, Mapping) else None
+
+
+def wireframe_compare_rows(
+    left: Mapping[str, Any], right: Mapping[str, Any]
+) -> List[Dict[str, Any]]:
+    ls = trace_summary_view(left)
+    rs = trace_summary_view(right)
+    left_latency = _num(ls["total_ms"])
+    right_latency = _num(rs["total_ms"])
+    latency_delta = (
+        right_latency - left_latency
+        if left_latency is not None and right_latency is not None
+        else None
+    )
+    latency_tone = (
+        "neutral"
+        if latency_delta is None or latency_delta == 0
+        else ("better" if latency_delta < 0 else "worse")
+    )
+    left_cost = _num(ls["cost_usd"])
+    right_cost = _num(rs["cost_usd"])
+    cost_delta = (
+        right_cost - left_cost if left_cost is not None and right_cost is not None else None
+    )
+    cost_tone = (
+        "neutral"
+        if cost_delta is None or cost_delta == 0
+        else ("better" if cost_delta < 0 else "worse")
+    )
+    left_cache = bool(ls["cache_hit"])
+    right_cache = bool(rs["cache_hit"])
+    cache_tone = (
+        "neutral"
+        if left_cache == right_cache
+        else ("better" if right_cache else "worse")
+    )
+    left_retrieval = _wireframe_stage_ms(left, "retrieval")
+    right_retrieval = _wireframe_stage_ms(right, "retrieval")
+    retrieval_delta = (
+        right_retrieval - left_retrieval
+        if left_retrieval is not None and right_retrieval is not None
+        else None
+    )
+    retrieval_tone = (
+        "neutral"
+        if retrieval_delta is None or retrieval_delta == 0
+        else ("better" if retrieval_delta < 0 else "worse")
+    )
+    return [
+        {
+            "metric": "total latency (ms)",
+            "left": format_duration_ms(left_latency),
+            "right": format_duration_ms(right_latency),
+            "delta": (
+                f"{latency_delta:+.1f} ms"
+                if latency_delta is not None and latency_delta != 0
+                else ("same" if latency_delta == 0 else "-")
+            ),
+            "tone": latency_tone,
+            "highlight": latency_delta not in (None, 0),
+        },
+        {
+            "metric": "cost (usd)",
+            "left": format_cost_usd(left_cost),
+            "right": format_cost_usd(right_cost),
+            "delta": (
+                f"{cost_delta:+,.4f} USD"
+                if cost_delta is not None and cost_delta != 0
+                else ("same" if cost_delta == 0 else "-")
+            ),
+            "tone": cost_tone,
+            "highlight": cost_delta not in (None, 0),
+        },
+        {
+            "metric": "cache hit",
+            "left": "yes" if left_cache else "no",
+            "right": "yes" if right_cache else "no",
+            "delta": "same" if left_cache == right_cache else ("hit" if right_cache else "miss"),
+            "tone": cache_tone,
+            "highlight": left_cache != right_cache,
+        },
+        {
+            "metric": "retrieval (ms)",
+            "left": format_duration_ms(left_retrieval),
+            "right": format_duration_ms(right_retrieval),
+            "delta": (
+                f"{retrieval_delta:+.1f} ms"
+                if retrieval_delta is not None and retrieval_delta != 0
+                else ("same" if retrieval_delta == 0 else "-")
+            ),
+            "tone": retrieval_tone,
+            "highlight": retrieval_delta not in (None, 0),
+        },
+    ]
+
+
+def wireframe_compare_markdown(rows: Sequence[Mapping[str, Any]]) -> str:
+    if not rows:
+        return '<div class="genai-card genai-muted">No trace metrics to compare.</div>'
+    parts = [
+        '<table class="genai-diff-table"><thead><tr><th>Metric</th><th>A</th>'
+        "<th>B</th><th>Delta</th></tr></thead><tbody>"
+    ]
+    for row in rows:
+        tone = str(row.get("tone") or _diff_tone(row))
+        parts.append(
+            "<tr>"
+            f'<td>{escape(str(row.get("metric") or "-"))}</td>'
+            f'<td>{escape(str(row.get("left") if row.get("left") is not None else "-"))}</td>'
+            f'<td>{escape(str(row.get("right") if row.get("right") is not None else "-"))}</td>'
+            f'<td class="genai-delta genai-delta-{escape(tone)}">'
+            f'{escape(str(row.get("delta") if row.get("delta") not in (None, "") else "-"))}'
+            "</td></tr>"
+        )
+    parts.append("</tbody></table>")
+    return "".join(parts)
+
+
+def wireframe_empty_state_markdown() -> str:
+    body = f'<p class="genai-card-description">{escape(WIREFRAME_EMPTY_STATE)}</p>'
+    return section_card_markdown(
+        section_card_model(WIREFRAME_LOOKUP_SECTION, "Stage timeline and evidence", body)
+    )
 
 
 def trace_context(item: Mapping[str, Any]) -> Dict[str, Any]:
