@@ -49,10 +49,14 @@ in-memory (default), SQLite and Postgres backends (`core/services/store_backends
 wired into run history and traces (`app/ops_api.py`), eval trends, experiments
 (`app/evaluation_api.py`) and the audit logger (`core/services/audit_log.py`). The backend
 is selected by `config/persistence.yaml`, whose shipped default is `backend: memory`.
-Export/verify/restore helpers live in `core/services/backup_restore.py`.
+Export/verify/restore helpers live in `core/services/backup_restore.py`. A typed repository
+layer (`core/repositories/`, issue #297) adds versioned envelopes, canonical namespaces,
+tenant/owner predicates, TTL, deterministic pagination and shared-vs-namespaced store modes
+on top of `BaseStore`; it is disabled by default and reported by `/ready`.
 
-**Evidence.** `config/persistence.yaml`, `core/services/base_store.py`,
-`core/services/store_backends.py`, `tests/test_backup_restore.py`,
+**Evidence.** `config/persistence.yaml`, `core/repositories/`, `core/services/base_store.py`,
+`core/services/store_backends.py`, `tests/test_typed_repositories.py`,
+`tests/test_backup_restore.py`,
 `tests/test_cross_region_persistence.py`, `tests/test_immutable_audit.py`,
 `deployment/multi-replica/`, `docs/benchmarks/multi-replica.md`,
 `benchmarks/multi_replica/run_qualification.py`.
@@ -64,6 +68,8 @@ Export/verify/restore helpers live in `core/services/backup_restore.py`.
   cross-replica writers or multi-node filesystems.
 - The **approval queue is in-memory only** (`core/services/approval.py` keeps a plain dict);
   it is not backed by `BaseStore`, so pending approvals do not survive a restart.
+- Typed repositories are a foundation only: existing services are not yet rewired to use
+  them, and the shipped `enabled: false` / `mode: shared` settings preserve current behaviour.
 - The Postgres backend imports `psycopg2` lazily but **`psycopg2` is not declared** in
   `pyproject.toml` or any `requirements*.txt`; enabling it requires installing the driver
   out of band.

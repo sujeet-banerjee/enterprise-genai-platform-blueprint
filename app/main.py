@@ -40,6 +40,7 @@ from app.schemas import (
 from app.scim_api import register_scim_routes
 from app.whatif_api import PipelineRebuildService, describe_pipeline, register_whatif_routes
 from core.config.generation_config import GenerationConfig
+from core.repositories import build_repositories
 from core.services.access_control import AccessController
 from core.services.acl import AclSettings
 from core.services.attribution import (
@@ -357,6 +358,14 @@ def create_app(
             observability_config_path=observability_config_path,
             store=_store,
         )
+        try:
+            application.state.repositories = build_repositories(
+                config_path=str(persistence_config_path),
+                store=_store,
+                redactor=application.state.history.redactor,
+            )
+        except Exception:
+            application.state.repositories = None
         from app.eval_trends import EvalTrendStore
         application.state.eval_trends = EvalTrendStore(
             max_entries=int(api_config.get("eval_trend_max_entries", 2000)),
@@ -390,9 +399,18 @@ def create_app(
         application.state.audit = AuditLogger.from_config(
             audit_config, redactor=application.state.history.redactor, store=_audit_store
         )
-        application.state.persistence_stores = [
-            store for store in (_exp_store, _store, _audit_store) if store is not None
-        ]
+        repository_stores = list(
+            getattr(getattr(application.state, "repositories", None), "stores", []) or []
+        )
+        application.state.persistence_stores = list(
+            dict.fromkeys(
+                [
+                    store
+                    for store in (_exp_store, _store, _audit_store, *repository_stores)
+                    if store is not None
+                ]
+            )
+        )
         audit_logger = application.state.audit
         audit_logger.record(
             "config", "startup", "success", details={"config_revision": 0}
@@ -1055,10 +1073,16 @@ def create_app(
     def ready(request: Request):
         pipeline = getattr(request.app.state, "pipeline", None)
         if getattr(request.app.state, "ready", False) and pipeline is not None:
+            repositories = getattr(request.app.state, "repositories", None)
             return {
                 "status": "ready",
                 "config_revision": int(getattr(request.app.state, "config_revision", 0)),
                 "components": describe_pipeline(pipeline),
+                "repositories": (
+                    repositories.health()
+                    if repositories is not None
+                    else {"status": "unavailable"}
+                ),
             }
         return JSONResponse(
             status_code=503,

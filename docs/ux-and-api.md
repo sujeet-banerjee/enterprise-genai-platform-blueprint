@@ -108,7 +108,9 @@ non-trivial consumer and living proof that the contract is sufficient.
   routing (#55).
 - **Persistence** — `config/persistence.yaml` selects a `BaseStore` backend for run
   history, traces, experiments and audit: `memory` (default), `sqlite` or
-  `postgres` (#56); disabled by default so in-memory behaviour is unchanged.
+  `postgres` (#56), plus an optional typed repository layer (#297) with versioned
+  envelopes, tenant/owner predicates, TTL and bounded pagination. `/ready` reports
+  repository health; the shipped settings preserve in-memory behaviour.
 - **Tenancy & admin** — `config/tenants.yaml` and `config/identity.yaml` resolve the
   tenant/workspace/app and IdP identity; `GET /v1/admin/tenants`,
   `POST /v1/admin/tenants/{tenant_id}` and `GET /v1/admin/users` expose the

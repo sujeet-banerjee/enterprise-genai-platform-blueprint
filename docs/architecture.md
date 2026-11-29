@@ -616,6 +616,19 @@ projected into the same listing, so the console can show one in-flight panel (#2
 query payloads are never persisted in operation records; completion reuses the normal
 history/telemetry/audit path instead of double-counting it.
 
+**Typed repositories (issue #297).** The `repositories:` block in
+`config/persistence.yaml` drives `core/repositories/` on top of `BaseStore`. It adds
+versioned JSON envelopes (`key`, `id`, `namespace`, timestamps, tenant/org/owner/workspace/app,
+TTL, redacted data/metadata), canonical namespace/key conventions for operations,
+experiments, trends, runs, traces, approvals, identity, RBAC, tenants and superusers, and
+typed CRUD/list/health operations with tenant/owner predicates, deterministic sort,
+bounded pagination and store-authoritative writes. The shipped `enabled: false` / `mode: shared`
+settings preserve existing memory-store behaviour; `mode: namespaced` gives each repository a
+separate in-memory store, while SQLite/Postgres share one durable store with key prefixes.
+Redaction is reused from run history, backups retain full keys in values, and `/ready` reports
+repository health. This is a storage foundation; it does not yet rewire every service to the
+repositories.
+
 **Ingestion connectors (roadmap H, #115-#117).** `config/ingestion.yaml` drives
 `ConnectorRegistry` and `IngestionService` (disabled by default). Providers are
 `noop`, `filesystem`, `sharepoint`, `confluence`, `s3`, `azure_blob` and `gcs`;
