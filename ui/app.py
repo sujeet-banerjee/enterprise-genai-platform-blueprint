@@ -254,6 +254,11 @@ from ui.polish import error_remediation
 from ui.query_studio import (
     DEFAULT_QUERY,
     QUERY_TEMPLATES,
+    WIREFRAME_QUERY_FOOTNOTE,
+    WIREFRAME_QUERY_SECTION,
+    WIREFRAME_RECENT_RUNS_HINT,
+    WIREFRAME_RERANK_HELP,
+    WIREFRAME_TEMPLATE_HINT,
     add_history,
     answer_card_markdown,
     batch_cards_markdown,
@@ -263,10 +268,14 @@ from ui.query_studio import (
     document_cards_markdown,
     find_baseline,
     history_rows,
+    query_controls_markdown,
+    resilience_cache_markdown,
     resilience_summary_markdown,
     result_markdown,
     stage_latency_markdown,
     trace_summary_markdown,
+    wireframe_comparison_rows,
+    wireframe_trace_caption,
 )
 from ui.responsive import responsive_table_markdown
 from ui.settings_view import RAW_EXPANDER_LABEL, settings_view_models
@@ -1350,6 +1359,7 @@ def _render_query_templates() -> None:
             "Task-focused starting points. Applying a template fills the query and top_k; "
             "edit either before running."
         )
+        st.caption(WIREFRAME_TEMPLATE_HINT)
         columns = st.columns(2)
         for index, template in enumerate(QUERY_TEMPLATES):
             with columns[index % 2]:
@@ -1373,6 +1383,7 @@ def _history_label(entry: Dict[str, Any]) -> str:
 
 def _render_query_history() -> None:
     history = st.session_state.get("query_history") or []
+    st.caption(WIREFRAME_RECENT_RUNS_HINT)
     with st.expander(f"Recent runs (this session) - {len(history)}", expanded=False):
         if not history:
             st.caption(
@@ -1489,6 +1500,7 @@ def _record_query_run(
     st.session_state.qs_last_baseline = baseline
     st.session_state.last_request_id = entry.get("request_id") or ""
     st.session_state.last_query = query
+    st.session_state.qs_flag_focus = ""
 
 
 def _render_run_comparison(
@@ -1501,16 +1513,19 @@ def _render_run_comparison(
             "cost, retrieval, guardrail and answer deltas."
         )
         return
-    rows = comparison_rows(previous, current)
-    st.markdown(
-        responsive_table_markdown(
-            rows,
-            table_markdown=comparison_markdown(rows),
-            title_columns=["metric"],
-            class_name="query-comparison",
-        ),
-        unsafe_allow_html=True,
-    )
+    rows = wireframe_comparison_rows(previous, current)
+    st.markdown(comparison_markdown(rows), unsafe_allow_html=True)
+    with st.expander("Full comparison", expanded=False):
+        full_rows = comparison_rows(previous, current)
+        st.markdown(
+            responsive_table_markdown(
+                full_rows,
+                table_markdown=comparison_markdown(full_rows),
+                title_columns=["metric"],
+                class_name="query-comparison",
+            ),
+            unsafe_allow_html=True,
+        )
     st.caption(
         f"Baseline request_id `{previous.get('request_id') or '-'}` from "
         f"{previous.get('timestamp') or '-'}."
@@ -1519,6 +1534,7 @@ def _render_run_comparison(
 
 def screen_query_studio() -> None:
     st.subheader("Query Studio")
+    st.caption(WIREFRAME_QUERY_SECTION)
     api = client()
 
     _render_query_templates()
@@ -1540,6 +1556,11 @@ def screen_query_studio() -> None:
         disabled=use_batch,
         help="Long-running queries are submitted to /v1/operations/query and polled in place.",
     )
+    st.markdown(
+        query_controls_markdown(int(top_k or 3), include_trace, use_batch),
+        unsafe_allow_html=True,
+    )
+    st.caption(WIREFRAME_RERANK_HELP)
     if include_trace:
         _render_trust_banner("redacted", "Trace payloads are scrubbed before display.")
 
@@ -1602,6 +1623,7 @@ def screen_query_studio() -> None:
             _render_run_comparison(st.session_state.get("qs_last_baseline"), last_entry)
 
     _render_saved_views("query")
+    st.caption(WIREFRAME_QUERY_FOOTNOTE)
 
 
 def _annotation_for(request_id: str) -> Optional[Dict[str, Any]]:
@@ -1661,6 +1683,7 @@ def _render_feedback_controls(
     query: str = "",
     failure_type: str = "",
     key_prefix: str = "fb",
+    expanded: bool = False,
 ) -> None:
     """Flag a run and promote it into a dataset without leaving the result."""
     rid = clean_request_id(request_id)
@@ -1672,7 +1695,7 @@ def _render_feedback_controls(
         heading = f"Feedback: {reason_label(existing['reason'])}"
         if existing["promoted"]:
             heading += " (promoted)"
-    with st.expander(heading):
+    with st.expander(heading, expanded=expanded):
         st.caption(
             "Annotations live in your console workspace. Share links keep the request id "
             "and reason but never the reviewer note."
@@ -1758,18 +1781,24 @@ def _render_query_result(item: Dict[str, Any], query: str = "") -> None:
             st.write(item.get("response"))
         st.caption(f"request_id: {request_id or '-'}")
         if request_id:
-            e1, e2, e3 = st.columns(3)
-            if e1.button("Open trace", key=f"qs_trace::{request_id}"):
+            if item.get("flagged") or _annotation_for(request_id):
+                st.caption("Flagged for review in Feedback.")
+            trace_col, flag_col, audit_col, gov_col = st.columns(4)
+            if trace_col.button("Open trace", key=f"qs_wire_trace::{request_id}"):
                 _open_evidence(TRACE_SCREEN, request_id)
-            if e2.button("Open audit", key=f"qs_audit::{request_id}"):
+            if flag_col.button("Flag run", key=f"qs_wire_flag::{request_id}"):
+                st.session_state.qs_flag_focus = request_id
+                st.rerun()
+            if audit_col.button("Open audit", key=f"qs_audit::{request_id}"):
                 _open_evidence(AUDIT_SCREEN, request_id)
-            if e3.button("Open governance", key=f"qs_gov::{request_id}"):
+            if gov_col.button("Open governance", key=f"qs_gov::{request_id}"):
                 _open_evidence(GOVERNANCE_SCREEN, request_id)
             _render_feedback_controls(
                 request_id,
                 query=query or item.get("query") or "",
                 failure_type=item.get("failure_type") or "",
                 key_prefix="qs_result",
+                expanded=st.session_state.get("qs_flag_focus") == request_id,
             )
         if item.get("failure_tags"):
             st.caption("failure_tags: " + ", ".join(item.get("failure_tags") or []))
@@ -1801,8 +1830,10 @@ def _render_query_result(item: Dict[str, Any], query: str = "") -> None:
                 st.caption(
                     f"OTel trace_id={otel.get('trace_id')} span_id={otel.get('span_id')}"
                 )
+            st.caption(wireframe_trace_caption(item))
             st.markdown(stage_latency_markdown(latency), unsafe_allow_html=True)
             st.markdown(trace_summary_markdown(item), unsafe_allow_html=True)
+            st.markdown(resilience_cache_markdown(item), unsafe_allow_html=True)
             with st.expander(DETAIL_EXPANDER_LABEL, expanded=False):
                 st.json(obs)
         else:
