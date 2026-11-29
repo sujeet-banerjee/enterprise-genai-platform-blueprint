@@ -601,7 +601,12 @@ distributed/global quotas.
 `app/operations_api.py`. `POST /v1/operations/query` returns an operation id equal to the
 `request_id` immediately and runs the existing `_execute_query` path in a bounded thread
 pool; `GET /v1/operations/{id}` and `GET /v1/operations` expose coarse status, stage,
-timestamps and results. Active operations are capped by `max_operations` (a full queue
+timestamps and results. The list endpoint also supports `kind`, `owner`, `tenant`,
+`created_after`, deterministic `sort_by`/`order`, bounded `page`/`page_size` and
+`total`/`has_more` (#298). `POST /v1/operations/{id}:cancel` only cancels queued query
+operations, and `GET /v1/operations/{id}:events` returns a bounded metadata-only
+timeline (queued/running/terminal) with no raw query text, results or errors. Active
+operations are capped by `max_operations` (a full queue
 returns `429 rate_limited/operation_queue_full`), recent entries are bounded by
 `recent_window_seconds`, and `store_ttl_seconds` applies when a `BaseStore` is configured.
 Ownership is the authenticated subject when identity is enabled, otherwise a

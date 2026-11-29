@@ -89,7 +89,14 @@ def _write(path, text):
     return path
 
 
-def _app(tmp_path, *, pipeline=None, api_yaml=None, access_yaml=None):
+def _app(
+    tmp_path,
+    *,
+    pipeline=None,
+    api_yaml=None,
+    access_yaml=None,
+    tenants_yaml=None,
+):
     models = _write(tmp_path / "models.yaml", MODELS_YAML)
     retrieval = _write(
         tmp_path / "retrieval.yaml",
@@ -108,7 +115,8 @@ def _app(tmp_path, *, pipeline=None, api_yaml=None, access_yaml=None):
     api = _write(tmp_path / "api.yaml", api_yaml or API_YAML)
     tenants = _write(
         tmp_path / "tenants.yaml",
-        "enabled: false\ndefault_tenant: default\ntenants:\n  default:\n    workspace: default\n    app: default\n",
+        tenants_yaml
+        or "enabled: false\ndefault_tenant: default\ntenants:\n  default:\n    workspace: default\n    app: default\n",
     )
     access = _write(
         tmp_path / "access.yaml",
@@ -141,6 +149,19 @@ def _wait_for_terminal(client, op_id, headers=None, timeout=3.0):
         if resp.status_code == 200:
             last = resp.json()
             if last["status"] in {"completed", "failed", "cancelled"}:
+                return last
+        time.sleep(0.02)
+    return last
+
+
+def _wait_for_status(client, op_id, status, headers=None, timeout=3.0):
+    deadline = time.time() + timeout
+    last = None
+    while time.time() < deadline:
+        resp = client.get(f"/v1/operations/{op_id}", headers=headers or {})
+        if resp.status_code == 200:
+            last = resp.json()
+            if last["status"] == status:
                 return last
         time.sleep(0.02)
     return last
@@ -388,3 +409,263 @@ def test_store_persistence_uses_ttl_and_never_stores_payload():
             assert "payload" not in value
     finally:
         service.shutdown()
+
+
+def test_list_operations_filters_by_kind_and_created_after(tmp_path):
+    with TestClient(_app(tmp_path, pipeline=_Pipeline())) as client:
+        headers = {"X-Client-Session": "a"}
+        op = client.post(
+            "/v1/operations/query", json={"query": "q"}, headers=headers
+        ).json()["id"]
+        exp = client.post(
+            "/v1/experiments",
+            json={"kind": "single", "query": "q", "docs": ["d1"], "retriever_backend": "dummy"},
+            headers=headers,
+        ).json()["id"]
+        _wait_for_terminal(client, op, headers=headers)
+        _wait_for_terminal(client, exp, headers=headers)
+        created = client.get(f"/v1/operations/{op}", headers=headers).json()["created_at"]
+
+        after = client.get(
+            f"/v1/operations?kind=query&created_after={created + 0.001}",
+            headers=headers,
+        )
+        assert after.status_code == 200
+        assert op not in [item["id"] for item in after.json()["operations"]]
+
+        queries = client.get(
+            f"/v1/operations?kind=query&created_after={created - 1}",
+            headers=headers,
+        )
+        assert queries.status_code == 200
+        query_ids = [item["id"] for item in queries.json()["operations"]]
+        assert op in query_ids
+        assert exp not in query_ids
+
+        experiments = client.get(
+            f"/v1/operations?kind=experiment&created_after={created - 1}",
+            headers=headers,
+        )
+        assert experiments.status_code == 200
+        experiment_ids = [item["id"] for item in experiments.json()["operations"]]
+        assert exp in experiment_ids
+        assert op not in experiment_ids
+
+
+def test_list_operations_sorts_and_paginates_deterministically(tmp_path):
+    with TestClient(_app(tmp_path, pipeline=_Pipeline())) as client:
+        headers = {"X-Client-Session": "a"}
+        ids = []
+        for index in range(3):
+            ids.append(
+                client.post(
+                    "/v1/operations/query",
+                    json={"query": f"q{index}"},
+                    headers=headers,
+                ).json()["id"]
+            )
+        for op_id in ids:
+            assert _wait_for_terminal(client, op_id, headers=headers)["status"] == "completed"
+
+        asc = client.get(
+            "/v1/operations?sort_by=created_at&order=asc&page_size=100",
+            headers=headers,
+        ).json()
+        asc_keys = [(item["created_at"], item["id"]) for item in asc["operations"]]
+        assert asc_keys == sorted(asc_keys)
+
+        desc = client.get(
+            "/v1/operations?sort_by=created_at&order=desc&page_size=100",
+            headers=headers,
+        ).json()
+        desc_keys = [(item["created_at"], item["id"]) for item in desc["operations"]]
+        assert desc_keys == sorted(desc_keys, reverse=True)
+
+        page1 = client.get(
+            "/v1/operations?sort_by=created_at&order=asc&page=1&page_size=2",
+            headers=headers,
+        ).json()
+        assert page1["count"] == 2
+        assert page1["total"] == 3
+        assert page1["page"] == 1
+        assert page1["page_size"] == 2
+        assert page1["has_more"] is True
+
+        page2 = client.get(
+            "/v1/operations?sort_by=created_at&order=asc&page=2&page_size=2",
+            headers=headers,
+        ).json()
+        assert page2["count"] == 1
+        assert page2["has_more"] is False
+        assert page1["operations"][-1]["id"] != page2["operations"][0]["id"]
+
+        for query in (
+            "page=0",
+            "page_size=0",
+            "created_after=-1",
+            "sort_by=bogus",
+            "order=sideways",
+        ):
+            assert client.get(f"/v1/operations?{query}", headers=headers).status_code == 422
+
+
+def test_owner_filter_is_scoped_and_needs_governance_for_cross_owner(tmp_path):
+    access = (
+        "enabled: true\ndefault_role: viewer\nroles:\n"
+        "  viewer:\n    capabilities: [query]\n"
+        "  admin:\n    capabilities: [query, governance]\n"
+        "api_keys:\n  admin-key: admin\n"
+    )
+    with TestClient(_app(tmp_path, access_yaml=access)) as client:
+        ha = {"X-Client-Session": "a"}
+        hb = {"X-Client-Session": "b"}
+        op_a = client.post("/v1/operations/query", json={"query": "a"}, headers=ha).json()["id"]
+        op_b = client.post("/v1/operations/query", json={"query": "b"}, headers=hb).json()["id"]
+        _wait_for_terminal(client, op_a, headers=ha)
+        _wait_for_terminal(client, op_b, headers=hb)
+
+        cross_owner = client.get(
+            "/v1/operations?mine=true&owner=session:default:b", headers=ha
+        )
+        assert cross_owner.status_code == 403
+        assert cross_owner.json()["failure_tags"] == ["forbidden_operation_scope"]
+
+        admin = client.get(
+            "/v1/operations?mine=false&owner=session:default:a",
+            headers={"X-API-Key": "admin-key"},
+        )
+        assert admin.status_code == 200
+        ids = [item["id"] for item in admin.json()["operations"]]
+        assert op_a in ids
+        assert op_b not in ids
+
+
+def test_tenant_filter_is_scoped(tmp_path):
+    tenants_yaml = """enabled: true
+default_tenant: default
+tenants:
+  default:
+    workspace: default
+    app: default
+  tenant-a:
+    workspace: a-prod
+    app: support
+  tenant-b:
+    workspace: b-prod
+    app: support
+"""
+    with TestClient(_app(tmp_path, tenants_yaml=tenants_yaml)) as client:
+        ha = {"X-Tenant-ID": "tenant-a", "X-Client-Session": "s"}
+        hb = {"X-Tenant-ID": "tenant-b", "X-Client-Session": "s"}
+        op_a = client.post("/v1/operations/query", json={"query": "a"}, headers=ha).json()["id"]
+        op_b = client.post("/v1/operations/query", json={"query": "b"}, headers=hb).json()["id"]
+        _wait_for_terminal(client, op_a, headers=ha)
+        _wait_for_terminal(client, op_b, headers=hb)
+
+        scoped = client.get("/v1/operations?tenant=tenant-a", headers=ha)
+        assert scoped.status_code == 200
+        ids = [item["id"] for item in scoped.json()["operations"]]
+        assert op_a in ids
+        assert op_b not in ids
+
+        mismatch = client.get("/v1/operations?tenant=tenant-b", headers=ha)
+        assert mismatch.status_code == 403
+        assert mismatch.json()["failure_tags"] == ["forbidden_operation_scope"]
+
+
+def test_cancel_queued_operation_is_owner_scoped(tmp_path):
+    pipeline = _Pipeline(delay=0.35)
+    with TestClient(_app(tmp_path, pipeline=pipeline)) as client:
+        ha = {"X-Client-Session": "a"}
+        hb = {"X-Client-Session": "b"}
+        first = client.post("/v1/operations/query", json={"query": "first"}, headers=ha).json()["id"]
+        assert _wait_for_status(client, first, "running", headers=ha)["status"] == "running"
+        second = client.post("/v1/operations/query", json={"query": "second"}, headers=hb).json()["id"]
+        queued = client.get(f"/v1/operations/{second}", headers=hb).json()
+        assert queued["status"] == "queued"
+
+        denied = client.post(f"/v1/operations/{second}:cancel", headers=ha)
+        assert denied.status_code == 404
+        assert denied.json()["failure_tags"] == ["operation_not_found"]
+
+        cancelled = client.post(f"/v1/operations/{second}:cancel", headers=hb)
+        assert cancelled.status_code == 200
+        assert cancelled.json()["status"] == "cancelled"
+        assert _wait_for_terminal(client, second, headers=hb)["status"] == "cancelled"
+        assert _wait_for_terminal(client, first, headers=ha, timeout=5.0)["status"] == "completed"
+        assert pipeline.calls == 1
+
+
+def test_cancel_running_or_terminal_operation_conflicts(tmp_path):
+    with TestClient(_app(tmp_path, pipeline=_Pipeline(delay=0.2))) as client:
+        op = client.post("/v1/operations/query", json={"query": "q"}).json()["id"]
+        assert _wait_for_status(client, op, "running")["status"] == "running"
+
+        running = client.post(f"/v1/operations/{op}:cancel")
+        assert running.status_code == 409
+        assert running.json()["failure_type"] == "invalid_request"
+        assert "operation_cancel_conflict" in running.json()["failure_tags"]
+        assert _wait_for_terminal(client, op)["status"] == "completed"
+
+        terminal = client.post(f"/v1/operations/{op}:cancel")
+        assert terminal.status_code == 409
+        assert "invalid_operation_state" in terminal.json()["failure_tags"]
+
+
+def test_operation_events_are_redacted_metadata_only(tmp_path):
+    failed = {
+        "error": "boom-secret",
+        "failure_type": "unknown_failure",
+        "failure_tags": ["upstream_failure"],
+        "observability": {"status": "failed"},
+    }
+    with TestClient(_app(tmp_path, pipeline=_Pipeline(result=failed))) as client:
+        op = client.post(
+            "/v1/operations/query", json={"query": "sk-query-secret"}
+        ).json()["id"]
+        assert _wait_for_terminal(client, op)["status"] == "failed"
+
+        response = client.get(f"/v1/operations/{op}:events")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["count"] == len(body["events"])
+        statuses = [event["status"] for event in body["events"]]
+        assert statuses == ["queued", "running", "failed"]
+        assert body["events"][-1]["failure_type"] == "unknown_failure"
+        assert body["events"][-1]["failure_tags"] == ["upstream_failure"]
+        allowed = {
+            "timestamp",
+            "status",
+            "stage",
+            "message",
+            "failure_type",
+            "failure_tags",
+            "request_id",
+            "kind",
+            "tenant",
+        }
+        for event in body["events"]:
+            assert set(event).issubset(allowed)
+        assert "sk-query-secret" not in response.text
+        assert "boom-secret" not in response.text
+        assert "observability" not in response.text
+
+
+def test_experiment_operations_expose_events(tmp_path):
+    with TestClient(_app(tmp_path, pipeline=_Pipeline())) as client:
+        headers = {"X-Client-Session": "a"}
+        exp = client.post(
+            "/v1/experiments",
+            json={"kind": "single", "query": "sk-exp-secret", "docs": ["d1"], "retriever_backend": "dummy"},
+            headers=headers,
+        ).json()["id"]
+        assert _wait_for_terminal(client, exp, headers=headers)["status"] in {
+            "completed",
+            "failed",
+        }
+        response = client.get(f"/v1/operations/{exp}:events", headers=headers)
+        assert response.status_code == 200
+        statuses = [event["status"] for event in response.json()["events"]]
+        assert statuses[0] == "queued"
+        assert statuses[-1] in {"completed", "failed"}
+        assert "sk-exp-secret" not in response.text

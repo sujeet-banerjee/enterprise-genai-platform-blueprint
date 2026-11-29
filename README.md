@@ -148,6 +148,7 @@ the lifespan startup hook (not at import). Endpoints:
 - `POST /v1/query` - run a query; body `{query, top_k?, include_trace?}`
 - `POST /query` - legacy alias of `/v1/query`
 - `POST /v1/query:batch` - run several queries sequentially or in parallel (`parallel: true`); per-query envelopes + summary
+- `POST /v1/operations/query`, `GET /v1/operations/{op_id}`, `GET /v1/operations`, `POST /v1/operations/{op_id}:cancel`, `GET /v1/operations/{op_id}:events` - bounded async query operations with owner/tenant scope, server-side filters/sort/pagination, queued-only cancel and redacted lifecycle events
 - `GET /v1/config` - redacted effective configuration
 - `GET /v1/models`, `/v1/embedding-models`, `/v1/retrievers`, `/v1/rerankers`, `/v1/evaluators` - introspection
 - `GET /v1/guardrails` - resolved input/output guardrail chains (previewable while disabled)

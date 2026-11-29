@@ -55,7 +55,7 @@ non-trivial consumer and living proof that the contract is sufficient.
 
 ## 4. Current state (shipped)
 
-- **HTTP surface** — 35 application routes (see §5) plus the generated `/docs`,
+- **HTTP surface** — 45 application routes (see §5) plus the generated `/docs`,
   `/redoc` and `/openapi.json`, all with typed response models where the payload is
   structured (`app/schemas.py`). Cross-cutting: `/v1` prefix, error
   envelope, `X-Request-ID` echo, optional config-driven API-key stub
@@ -74,7 +74,12 @@ non-trivial consumer and living proof that the contract is sufficient.
   immediate operation id/request_id and executes in a bounded background worker;
   `GET /v1/operations/{op_id}` polls coarse status/progress; `GET /v1/operations`
   lists in-progress and recent completed operations and includes experiments in
-  a unified view. Operations are owner+tenant scoped (identity subject when
+  a unified view. Server-side `kind`, `owner`, `tenant`, `created_after`,
+  deterministic `sort_by`/`order`, `page`/`page_size` and `total`/`has_more`
+  support bounded queues (#298). `POST /v1/operations/{op_id}:cancel` cancels
+  only queued query operations; `GET /v1/operations/{op_id}:events` returns a
+  bounded, metadata-only lifecycle timeline with no query text, results or raw
+  errors. Operations are owner+tenant scoped (identity subject when
   present, else a tenant-qualified `X-Client-Session` possession token);
   `mine=false` requires the `governance` capability, and a full bounded queue
   returns `429 rate_limited/operation_queue_full`. `BaseStore` persistence is
@@ -134,7 +139,9 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 | 2 | `POST /v1/query:batch` | Core | sequential or parallel loop over #1; per-item envelopes + aggregate `summary`; `api.max_batch_size` |
 | 2a | `POST /v1/operations/query` | Core | async query submit (issue #279); 202 + immediate `id/request_id`; bounded worker; owner+tenant scoped; completion recorded to history/telemetry/audit/cost |
 | 2b | `GET /v1/operations/{op_id}` | Core | poll async operation status/result/error; coarse progress; no cross-owner/tenant enumeration |
-| 2c | `GET /v1/operations` | Core | list in-progress + recent completed operations; unified with experiments; `status/mine/recent_window_seconds/limit`; `mine=false` needs `governance` |
+| 2c | `GET /v1/operations` | Core | list in-progress + recent completed operations; unified with experiments; `status/kind/mine/owner/tenant/created_after/sort_by/order/page/page_size/recent_window_seconds/limit`; `total/page/page_size/has_more`; `mine=false` needs `governance` |
+| 2d | `POST /v1/operations/{op_id}:cancel` | Core | cancel queued query operations only; running/terminal/experiment operations return `409 invalid_request/operation_cancel_conflict`; owner+tenant scoped |
+| 2e | `GET /v1/operations/{op_id}:events` | Core | bounded redacted lifecycle events for query and experiment operations; metadata only, never query text, results or raw errors |
 | 3 | `POST /query` | Core | legacy alias of #1 (same envelope) |
 | 4 | `GET /health` | Ops | liveness: process up |
 | 5 | `GET /ready` | Ops | readiness: pipeline built; returns `config_revision` + `components` |

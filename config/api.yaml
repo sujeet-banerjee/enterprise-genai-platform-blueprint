@@ -39,6 +39,10 @@ operations:
   max_operations: 500
   recent_window_seconds: 3600
   store_ttl_seconds: 86400
+  # Server-side list defaults (issue #298): page_size falls back to
+  # list_limit_default and is clamped to list_limit_max. GET /v1/operations also
+  # supports kind/owner/tenant/created_after filters, deterministic sort and
+  # total/page/has_more; queued-only cancel and redacted events are always bounded.
   list_limit_default: 100
   list_limit_max: 500
 
