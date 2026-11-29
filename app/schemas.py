@@ -152,9 +152,31 @@ class OperationSubmitResponse(OperationStatusResponse):
     pass
 
 
+class OperationEvent(BaseModel):
+    timestamp: Optional[float] = None
+    status: Optional[str] = None
+    stage: Optional[str] = None
+    message: Optional[str] = None
+    failure_type: Optional[str] = None
+    failure_tags: List[str] = []
+    request_id: Optional[str] = None
+    kind: Optional[str] = None
+    tenant: Optional[str] = None
+
+
+class OperationEventsResponse(BaseModel):
+    events: List[OperationEvent] = []
+    count: int = 0
+    request_id: Optional[str] = None
+
+
 class OperationListResponse(BaseModel):
     operations: List[OperationStatusResponse] = []
     count: int = 0
+    total: int = 0
+    page: int = 1
+    page_size: int = 0
+    has_more: bool = False
     request_id: Optional[str] = None
 
 

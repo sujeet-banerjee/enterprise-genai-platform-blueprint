@@ -12,7 +12,7 @@ Open items: umbrella **#43**; **#193** (LinkedIn package, MANUAL, maintainer app
 | **#193** | bot-uni | In Progress | Cross-cutting | H5 - Proof & showcase |
 | **#232** | bot-win | Todo | Cross-cutting | — |
 | **#297** | bot-uni | Todo | E Platform engineering | H4 - Post-G6 hardening & UX |
-| **#298** | bot-uni | Todo | D Serving & scale | H4 - Post-G6 hardening & UX |
+| **#298** | bot-uni | In review | D Serving & scale | H4 - Post-G6 hardening & UX |
 | **#299** | bot-uni | Todo | A Multi-tenancy & identity | H4 - Post-G6 hardening & UX |
 | **#300** | bot-uni | Todo | A Multi-tenancy & identity | H4 - Post-G6 hardening & UX |
 | **#301** | bot-uni | Todo | A Multi-tenancy & identity | H4 - Post-G6 hardening & UX |
@@ -51,6 +51,12 @@ Open items: umbrella **#43**; **#193** (LinkedIn package, MANUAL, maintainer app
 
 New H4 tranche: durable ongoing tasks and admin identity state. Bot-uni owns backend/repositories/APIs/config/contracts/docs (#297-#302); bot-win owns HTTP-only UI consumers (#303-#304). The 2026-11-27 wireframe review follows the same boundary: every API/backend extension or new backend workflow (#310-#320) is bot-uni; every Streamlit implementation of the 17 wireframes is bot-win. The maintainer approved the wireframe designs in #308; implementation remains open as #324-#340 on `ui/wireframes-240-256`. API-dependent screens may use safe empty/demo states until bot-uni lands #310-#320. New issues carry `owner:bot-uni` or `owner:bot-win` labels and are Project #8 Todo items.
 
+### API delivery into the UI integration branch
+
+`ui/wireframes-240-256` is the shared integration branch: bot-win commits `ui/` work there, and bot-uni API work must be available there before UI implementation depends on it. Bot-uni does **not** commit directly to that branch; bot-uni cuts short-lived `api/wireframes-<issue>-<slug>` branches from the latest `ui/wireframes-240-256` head and opens PRs whose base is `ui/wireframes-240-256`, never `main`. API PRs touch only `core/`, `app/`, `config/`, `tests/`, and backend/contract docs; they carry typed schemas and `tests/test_api_contract.py` updates. Once an API PR is green and merged, bot-win pulls/rebases `ui/wireframes-240-256` and consumes the updated routes/contracts.
+
+Delivery order for the UI-facing API work: **#298** (operations list/filter/sort/paginate, queued cancel, redacted events; needed by wireframe 256 and shared progress UI) first, then **#318** dataset jobs and **#319** feedback, then **#310-#317** and any remaining auth/admin persistence gaps as the dependent screens are implemented. No API PR targets `main`; the final `ui/wireframes-240-256` → `main` PR happens only after all 17 wireframes, their API dependencies, and explicit maintainer approval.
+
 ## Bot identities
 
 - **enterprise-gen-ai-bot-uni[bot]** — GitHub user id `353626911`, App
@@ -70,7 +76,7 @@ New H4 tranche: durable ongoing tasks and admin identity state. Bot-uni owns bac
 |---|---|---|
 | 1 | **#279 Async operations API/contracts** (H4, D3/M, `owner:bot-uni`) | Done via PR #289 (`216a3c5`): bounded async query service, `POST /v1/operations/query` / `GET /v1/operations/{id}` / `GET /v1/operations`, owner+tenant scoping, unified experiment listing, `BaseStore` TTL, and no raw payload persistence. Sync `/v1/query` and `/v1/query:batch` remain unchanged. |
 | 2 | **#297 Typed persistence repositories** (H4, E, `owner:bot-uni`) | Todo. Foundation for durable operations and admin entities; typed repository layer above `BaseStore`, versioned records, tenant/owner predicates, TTL/retention, pagination, shared SQLite/Postgres store, separate in-memory namespaces. |
-| 3 | **#298 Ongoing-task APIs** (H4, D, `owner:bot-uni`) | Todo. Depends on #297: operations list filters/sort/pagination/total, queued-only cancel, optional redacted progress events. Enables bot-win #303. |
+| 3 | **#298 Ongoing-task APIs** (H4, D, `owner:bot-uni`) | In review. Depends on #297: operations list filters/sort/pagination/total, queued-only cancel, optional redacted progress events. Enables bot-win #303. |
 | 4 | **#299 Third-party auth provider registry** (H4, A, `owner:bot-uni`) | Todo. Depends on #297: `config/auth_providers.yaml`, generic OIDC/Keycloak/Okta/Azure AD/Google, SCIM persistence, SAML bridge, redacted admin APIs. |
 | 5 | **#300 Per-tenant API keys + API auth** (H4, A, `owner:bot-uni`) | Todo. Depends on #297/#299: auth precedence, `X-API-Key`, digest-only key storage, rotate/revoke, key metadata, audit redaction. |
 | 6 | **#301 Org/tenant RBAC and superusers** (H4, A, `owner:bot-uni`) | Todo. Depends on #297/#299/#300: org scope, role hierarchy, admin user/role/superuser APIs, least-privilege capability checks, admin auth fixes. |
@@ -137,7 +143,7 @@ responsive presentations (#249-#255), trust/copy/loading polish (#256, PR #306),
 | Ongoing tasks console | #303 | bot-win | `ui/` HTTP-only; consumes public operation APIs only; no backend/config edits |
 | Admin auth/RBAC console | #304 | bot-win | `ui/` HTTP-only; consumes public admin APIs only; no backend/config edits |
 
-#297-#304 are Project #8 Todo items in milestone **H4 - Post-G6 hardening & UX**. Workstreams: #297 E, #298 D, #299-#301 A, #302 Cross-cutting, #303-#304 M. Bot-uni must not edit `ui/*.py`; bot-win must not edit `core/`, `app/`, `config/`, or backend docs for this tranche.
+#297/#299-#304 are Project #8 Todo items and #298 is In Progress in milestone **H4 - Post-G6 hardening & UX**. Workstreams: #297 E, #298 D, #299-#301 A, #302 Cross-cutting, #303-#304 M. Bot-uni must not edit `ui/*.py`; bot-win must not edit `core/`, `app/`, `config/`, or backend docs for this tranche.
 
 ## Wireframe-driven ownership map (2026-11-27)
 
@@ -168,10 +174,12 @@ open implementation issue and must be verified in the running Streamlit console.
 | `256-trust-actions-progress.svg` | bot-win | #340 | #298/#317 | bot-win renders progress/rebuild-and-run; bot-uni owns operations API |
 
 Wireframe designs are approved, but implementation remains open in #308/#324-#340. All UI work
-must be committed to `ui/wireframes-240-256`; no PR to `main` until all 17 issues are closed and
-the maintainer explicitly approves the merge. For any wireframe not listed as API-sufficient,
-bot-win may render a safe empty/demo state until the bot-uni API lands, but must not implement
-backend behaviour in `ui/`. Implementation ownership remains with the issue listed above.
+must be committed to `ui/wireframes-240-256`; bot-uni API work arrives there via PRs from
+`api/wireframes-*` branches, not by direct commits and not via `main`. No PR to `main` until all
+17 issues and their API dependencies are closed and the maintainer explicitly approves the merge.
+For any wireframe not listed as API-sufficient, bot-win may render a safe empty/demo state until
+the bot-uni API lands on the UI branch, but must not implement backend behaviour in `ui/`.
+Implementation ownership remains with the issue listed above.
 
 ## Showcase/proof workstream (H5)
 
@@ -214,6 +222,10 @@ backend behaviour in `ui/`. Implementation ownership remains with the issue list
   `owner:bot-win` label (umbrella #43 excepted). Keep them current when ownership changes.
 - **Rebase discipline:** both rebase feature branches onto latest `origin/main` before
   PR/merge; land small PRs to reduce conflicts. Rebase-merge and delete branches.
+- **Wireframe branch discipline:** for UI and UI-facing API work, the integration base is
+  `ui/wireframes-240-256`, not `main`. Bot-win commits UI there; bot-uni uses short-lived
+  `api/wireframes-*` branches and PRs into the UI branch. Rebase both onto the latest UI-branch
+  head before PR/merge. No PR to `main` until the full wireframe/API set is done and approved.
 - **`ui/` rule (project):** `ui/` is HTTP-only (never imports `app.*`/`core.*`); new UI
   helpers live in `ui/*.py` (pure, Streamlit-free) with tests.
 - **Config/architecture (project):** config-driven (`config/**/*.yaml` + schema/validator/

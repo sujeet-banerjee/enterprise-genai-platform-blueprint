@@ -32,6 +32,8 @@ EXPECTED_PATHS = {
     "/v1/query:batch",
     "/v1/operations/query",
     "/v1/operations",
+    "/v1/operations/{op_id}:cancel",
+    "/v1/operations/{op_id}:events",
     "/v1/operations/{op_id}",
     "/v1/config",
     "/v1/models",
