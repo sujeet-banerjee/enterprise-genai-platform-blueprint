@@ -436,6 +436,24 @@ def styles(
   border-radius: 0.35rem;
   font-size: var(--genai-font-caption);
 }}
+.genai-design-system {{
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: var(--genai-gap);
+}}
+.genai-design-system-title {{ margin: 0 0 0.25rem 0; }}
+.genai-design-system-section {{
+  border: 1px solid var(--genai-border);
+  border-radius: 0.5rem;
+  padding: var(--genai-padding);
+  background: var(--genai-surface);
+}}
+.genai-design-system-section h5 {{
+  margin: 0 0 0.5rem 0;
+  color: var(--genai-muted);
+  font-size: var(--genai-font-caption);
+}}
+.genai-badge-row {{ display: flex; flex-wrap: wrap; gap: 0.4rem; }}
 .genai-kpi-strip {{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
@@ -938,6 +956,7 @@ def styles(
   .stApp [data-testid="stHorizontalBlock"] {{ flex-wrap: wrap; }}
   .stApp .stDataFrame {{ overflow-x: auto; }}
   .genai-card {{ padding: 0.5rem; }}
+  .genai-design-system {{ grid-template-columns: 1fr; }}
   .genai-kpi-strip {{ grid-template-columns: 1fr; }}
   .genai-latency-row {{ flex-wrap: wrap; }}
   .genai-latency-label, .genai-latency-value {{ min-width: 100%; text-align: left; }}

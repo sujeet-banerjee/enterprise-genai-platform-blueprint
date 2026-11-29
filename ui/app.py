@@ -109,6 +109,7 @@ from ui.dataset_studio import (
     validate_dataset,
 )
 from ui.demo import DemoApi
+from ui.design_system import design_system_markdown
 from ui.eval_jobs import (
     ACTIVE_STATUSES,
     MAX_JOB_CASES,
@@ -4017,6 +4018,8 @@ def screen_settings() -> None:
     view = settings_view_models(effective, providers)
     st.markdown(view["kpis_markdown"], unsafe_allow_html=True)
     st.markdown(view["sections_markdown"], unsafe_allow_html=True)
+    with st.expander("Design system (component library)", expanded=False):
+        st.markdown(design_system_markdown(), unsafe_allow_html=True)
     with st.expander(RAW_EXPANDER_LABEL, expanded=False):
         st.json(view["raw"])
 
