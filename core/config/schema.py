@@ -16,7 +16,7 @@ version; unknown future values are accepted with a migration note handled by the
 validator (see :mod:`core.config.validator`).
 """
 
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -274,6 +274,17 @@ class AuditRetentionSection(_OpenModel):
     tenants: Optional[Dict[str, int]] = None
 
 
+class RepositoriesConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = False
+    mode: Literal["shared", "namespaced"] = "shared"
+    schema_version: int = Field(default=1, ge=1)
+    ttl_seconds: Optional[float] = Field(default=None, gt=0)
+    max_page_size: int = Field(default=500, ge=1)
+    list_limit: int = Field(default=10000, ge=1)
+    namespaces: Optional[Dict[str, str]] = None
+
+
 class PersistenceConfig(_StrictModel):
     model_config = ConfigDict(extra="allow")
     backend: str = "memory"
@@ -283,6 +294,7 @@ class PersistenceConfig(_StrictModel):
     database_url: Optional[str] = None
     max_entries: int = 1000
     retention_seconds: Optional[int] = None
+    repositories: Optional[RepositoriesConfig] = None
 
 
 class AuditConfig(_StrictModel):

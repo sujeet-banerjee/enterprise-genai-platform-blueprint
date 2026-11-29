@@ -3,3 +3,10 @@ backend: memory
 # dsn: postgresql://user:pass@host:5432/db  # for postgres
 # max_entries: 1000
 # retention_seconds: null
+repositories:
+  enabled: false
+  mode: shared
+  schema_version: 1
+  ttl_seconds: null
+  max_page_size: 500
+  list_limit: 10000
