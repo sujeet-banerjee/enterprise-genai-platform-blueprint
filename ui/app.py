@@ -270,9 +270,11 @@ from ui.settings_view import RAW_EXPANDER_LABEL, settings_view_models
 from ui.shell import (
     PAGE_ICON,
     PAGE_TITLE,
+    PALETTE_HELP_LABEL,
     environment_label,
     header_markdown,
     header_view,
+    shell_kpis,
     sidebar_brand_markdown,
 )
 from ui.theme import (
@@ -1166,6 +1168,7 @@ def _render_app_header(api: ApiClient, access: Dict[str, Any], active: str) -> N
         demo_mode,
     )
     st.markdown(header_markdown(view), unsafe_allow_html=True)
+    _render_kpi_strip(shell_kpis(shell_health, shell_ready, access))
 
 
 def _render_sidebar_navigation(access: Dict[str, Any]) -> None:
@@ -1189,6 +1192,7 @@ def _render_sidebar_navigation(access: Dict[str, Any]) -> None:
     else:
         st.sidebar.warning("Access info unavailable - showing all screens.")
 
+    st.sidebar.caption(PALETTE_HELP_LABEL)
     if st.sidebar.button(
         "Command palette (Ctrl+K)",
         key="open_palette",

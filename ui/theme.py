@@ -375,7 +375,9 @@ def styles(
   border-bottom: 1px solid var(--genai-border);
 }}
 .genai-sidebar-mark {{ min-width: 2.8rem; height: 1.8rem; font-size: 0.7rem; }}
+.genai-sidebar-titles {{ display: flex; flex-direction: column; gap: 0.05rem; }}
 .genai-sidebar-name {{ font-weight: 650; color: var(--genai-text); }}
+.genai-sidebar-caption {{ font-size: 0.68rem; line-height: 1.2; }}
 [data-testid="stSidebar"] {{
   background: var(--genai-surface);
   border-right: 1px solid var(--genai-border);

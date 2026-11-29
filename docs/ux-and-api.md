@@ -218,10 +218,10 @@ card density without hiding values or controls.
 
 ### Role-aware navigation and onboarding (#130)
 
-The sidebar is grouped rather than a flat list: **Start here** (Overview, Query Studio),
-**Experiment** (Evaluation, Compare), **Governance & security** (Governance & Cost,
-Guardrails, Approvals, Audit, Access), **Operate** (Traces, Admin) and **Reference**
-(Settings).
+The sidebar is grouped rather than a flat list: **Start here** (Overview),
+**Experiment** (Query Studio, Compare, Evaluation), **Governance & security**
+(Governance & Cost, Guardrails, Approvals, Feedback, Access), **Operate** (Traces,
+Audit, Admin) and **Reference** (Settings).
 The console resolves the caller via `GET /v1/access` and uses the reported role and
 capabilities to:
 

@@ -133,7 +133,7 @@ def test_landing_skips_screens_the_role_cannot_open():
 def test_grouped_screens_filters_viewer_role():
     groups = grouped_screens(_screen_names(), VIEWER)
     labels = [group.label for group in groups]
-    assert labels == ["Start here", "Governance & security", "Reference"]
+    assert labels == ["Start here", "Experiment", "Governance & security", "Reference"]
     shown = [screen for group in groups for screen in group.screens]
     assert "Query Studio" in shown
     assert "Guardrails" in shown
