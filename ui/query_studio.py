@@ -31,6 +31,20 @@ MAX_HISTORY = 20
 RESPONSE_PREVIEW_CHARS = 500
 DOCUMENT_SNIPPET_CHARS = 300
 
+WIREFRAME_QUERY_SECTION = "Query and templates"
+WIREFRAME_TEMPLATE_HINT = "Templates: RAG basics | Grounding check | Guardrail probe"
+WIREFRAME_RECENT_RUNS_HINT = "Recent runs: same query before -> compare with last run"
+WIREFRAME_TOTAL_LABEL = "Total"
+WIREFRAME_RERANK_HELP = (
+    "Per-request rerank override requires the query API contract (#310); "
+    "the pipeline default is still used."
+)
+WIREFRAME_RESULT_ACTIONS = ("Open trace", "Flag run")
+WIREFRAME_QUERY_FOOTNOTE = (
+    "Pure helpers in ui/query_studio.py; structured views first, raw JSON only "
+    "in labeled expanders."
+)
+
 
 @dataclass(frozen=True)
 class QueryTemplate:
@@ -91,6 +105,38 @@ def template_by_label(label: str) -> Optional[QueryTemplate]:
         if template.label == label:
             return template
     return None
+
+
+def query_control_badges(
+    top_k: int,
+    include_trace: bool = False,
+    use_batch: bool = False,
+    rerank_applied: Optional[bool] = None,
+) -> List[Dict[str, Any]]:
+    """Summarize the wireframe query controls as semantic chips."""
+    if rerank_applied is None:
+        rerank = badge_model("neutral", "Rerank default")
+    else:
+        rerank = badge_model("success" if rerank_applied else "neutral",
+                             "Rerank on" if rerank_applied else "Rerank off")
+    return [
+        badge_model("neutral", f"top_k {int(top_k or 3)}"),
+        badge_model("success" if include_trace else "neutral",
+                    "Trace on" if include_trace else "Trace off"),
+        badge_model("success" if use_batch else "neutral",
+                    "Batch on" if use_batch else "Batch off"),
+        rerank,
+    ]
+
+
+def query_controls_markdown(
+    top_k: int,
+    include_trace: bool = False,
+    use_batch: bool = False,
+    rerank_applied: Optional[bool] = None,
+) -> str:
+    badges = query_control_badges(top_k, include_trace, use_batch, rerank_applied)
+    return f'<div class="genai-query-badges">{_badges_html(badges)}</div>'
 
 
 def _number(value: Any) -> Optional[float]:
@@ -297,6 +343,92 @@ def comparison_rows(
     return rows
 
 
+def _wireframe_ms(value: Any) -> str:
+    milliseconds = _number(value)
+    if milliseconds is None:
+        return "-"
+    if float(milliseconds).is_integer():
+        return f"{int(milliseconds)} ms"
+    return f"{milliseconds:.1f} ms"
+
+
+def _wireframe_delta_ms(delta: float) -> str:
+    value = float(delta)
+    if value.is_integer():
+        return f"{value:+.0f} ms"
+    return f"{value:+.1f} ms"
+
+
+def _wireframe_delta_cost(delta: float) -> str:
+    value = float(delta)
+    if abs(value) < 1:
+        return f"{value:+.4f} USD"
+    return f"{value:+.2f} USD"
+
+
+def wireframe_comparison_rows(
+    previous: Mapping[str, Any], current: Mapping[str, Any]
+) -> List[Dict[str, Any]]:
+    """Compact wireframe 243 comparison: latency, cost and outcome only."""
+    before_outcome = "failure" if previous.get("failure_type") else "success"
+    after_outcome = "failure" if current.get("failure_type") else "success"
+    rows: List[Dict[str, Any]] = []
+
+    def latency_of(entry: Mapping[str, Any]) -> Any:
+        value = entry.get("latency_ms")
+        if value is None:
+            latency = entry.get("latency")
+            if isinstance(latency, Mapping):
+                value = latency.get("total_ms")
+        return value
+
+    def cost_of(entry: Mapping[str, Any]) -> Any:
+        value = entry.get("cost_usd")
+        if value is None:
+            cost = entry.get("cost")
+            if isinstance(cost, Mapping):
+                value = cost.get("estimated_cost_usd")
+        return value
+
+    def add(metric: str, before: Any, after: Any, change: str) -> None:
+        rows.append(
+            {
+                "metric": metric,
+                "previous": before,
+                "current": after,
+                "change": change,
+            }
+        )
+
+    add(
+        "Latency",
+        _wireframe_ms(latency_of(previous)),
+        _wireframe_ms(latency_of(current)),
+        _numeric_change(
+            latency_of(previous),
+            latency_of(current),
+            _wireframe_delta_ms,
+        ),
+    )
+    add(
+        "Cost",
+        format_cost_usd(cost_of(previous)),
+        format_cost_usd(cost_of(current)),
+        _numeric_change(
+            cost_of(previous),
+            cost_of(current),
+            _wireframe_delta_cost,
+        ),
+    )
+    add(
+        "Outcome",
+        before_outcome,
+        after_outcome,
+        "same" if before_outcome == after_outcome else f"{before_outcome} -> {after_outcome}",
+    )
+    return rows
+
+
 def history_rows(history: Sequence[Mapping[str, Any]]) -> List[Dict[str, Any]]:
     rows = []
     for item in history:
@@ -470,8 +602,14 @@ def answer_card_markdown(query: str, item: Mapping[str, Any]) -> str:
         f"{key_value_markdown(summary)}"
         f"{detail}"
     )
+    actions = WIREFRAME_RESULT_ACTIONS if item.get("request_id") else ()
     return section_card_markdown(
-        section_card_model("Answer", description=query or "(no query recorded)", body_html=body)
+        section_card_model(
+            "Answer",
+            description=query or "(no query recorded)",
+            body_html=body,
+            actions=actions,
+        )
     )
 
 
@@ -518,6 +656,14 @@ def stage_latency_markdown(latency: Mapping[str, Any]) -> str:
             "</span></div>"
         )
     parts.append("</div>")
+    total = _number((latency or {}).get("total_ms"))
+    if total is None or total <= 0:
+        total = sum(row["latency_ms"] for row in rows)
+    parts.append(
+        '<p class="genai-muted">'
+        f"{WIREFRAME_TOTAL_LABEL} {format_duration_ms(total)}; stages sorted slowest first."
+        "</p>"
+    )
     return "".join(parts)
 
 
@@ -606,6 +752,21 @@ def trace_summary_markdown(item: Mapping[str, Any]) -> str:
     )
 
 
+def wireframe_trace_caption(item: Mapping[str, Any]) -> str:
+    """Compact wireframe 243 trace summary line with stable field names."""
+    obs = item.get("observability")
+    obs = obs if isinstance(obs, Mapping) else {}
+    otel = obs.get("otel")
+    otel = otel if isinstance(otel, Mapping) else {}
+    status = "failed" if item.get("failure_type") else obs.get("status", "success")
+    return (
+        f"status: {status} | failed stage: {obs.get('failed_stage') or '-'} | "
+        f"guardrails: {'enabled' if obs.get('guardrails_enabled') else 'disabled'} | "
+        f"redaction: {'on' if obs.get('redaction_enabled') else 'off'} | "
+        f"trace_id: {otel.get('trace_id') or '-'}"
+    )
+
+
 def resilience_summary_rows(resilience: Any) -> List[Dict[str, Any]]:
     if not isinstance(resilience, Mapping):
         return []
@@ -628,6 +789,34 @@ def resilience_summary_markdown(resilience: Any) -> str:
         rows,
         title="Provider resilience",
         description="Curated fields; the complete payload is available below.",
+    )
+
+
+def resilience_cache_rows(item: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """Curate the wireframe 243 combined resilience/cache fields."""
+    obs = item.get("observability")
+    obs = obs if isinstance(obs, Mapping) else {}
+    resilience = obs.get("resilience")
+    resilience = resilience if isinstance(resilience, Mapping) else {}
+    values = {
+        "served_by": resilience.get("served_by") or "-",
+        "retries": resilience.get("retries") if "retries" in resilience else "-",
+        "cache": "hit" if item.get("cache_hit") else "miss",
+        "expanded queries": len(obs.get("expanded_queries") or []),
+        "failure tags": len(item.get("failure_tags") or []),
+    }
+    return key_value_rows(
+        values,
+        labels={key: key for key in values},
+        redact=False,
+    )
+
+
+def resilience_cache_markdown(item: Mapping[str, Any]) -> str:
+    return key_value_markdown(
+        resilience_cache_rows(item),
+        title="Resilience + cache",
+        description="Curated fields; raw payloads stay in labeled expanders.",
     )
 
 
