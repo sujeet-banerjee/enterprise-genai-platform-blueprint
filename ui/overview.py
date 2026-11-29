@@ -23,6 +23,14 @@ from ui.navigation import checklist_status
 from ui.shell import health_view, scope_view
 
 RAW_EXPANDER_LABEL = "Raw (redacted)"
+WIREFRAME_KPI_SECTION = "KPI / status strip"
+WIREFRAME_COMPONENTS_SECTION = "Registered components as key-value cards"
+WIREFRAME_CARD_DESCRIPTION = "raw values hidden from cards"
+WIREFRAME_DRAWER_NOTE = "JSON is only available inside the expander."
+WIREFRAME_FOOTNOTE = (
+    "Pure helpers in ui/overview.py; API payloads are redacted and raw JSON stays in labeled "
+    "expanders."
+)
 
 _DISCOVERY_LABELS = {
     "models": "Active model",
@@ -31,14 +39,28 @@ _DISCOVERY_LABELS = {
     "evaluators": "Evaluator",
 }
 
+WIREFRAME_CHECKLIST_STEPS: Tuple[Tuple[str, str, str, Optional[str]], ...] = (
+    ("backend", "Connect to the backend", "Health and readiness answer.", None),
+    ("query", "Run your first query", "Ask a question and inspect cost.", "query"),
+    ("trace", "Inspect the trace", "Open the redacted trace.", "governance"),
+    ("governance", "Review governance", "Check spend and failures.", "governance"),
+)
+
 __all__ = [
     "RAW_EXPANDER_LABEL",
+    "WIREFRAME_CARD_DESCRIPTION",
+    "WIREFRAME_CHECKLIST_STEPS",
+    "WIREFRAME_COMPONENTS_SECTION",
+    "WIREFRAME_DRAWER_NOTE",
+    "WIREFRAME_FOOTNOTE",
+    "WIREFRAME_KPI_SECTION",
     "active_label",
     "checklist_card_view",
     "component_cards",
     "component_cards_markdown",
     "overview_kpis",
     "raw_detail_drawer",
+    "wireframe_checklist_card",
 ]
 
 
@@ -98,6 +120,10 @@ def _status_for_value(value: str) -> str:
     return "ok"
 
 
+def _badge(status: str, label: str) -> Dict[str, Any]:
+    return badge_model(status, label)
+
+
 def overview_kpis(
     health: Any,
     ready: Any,
@@ -112,17 +138,16 @@ def overview_kpis(
     kpis: List[Dict[str, Any]] = [
         {
             "label": "API health",
-            "value": _data(health).get("status") or health_state["label"],
-            "status": badge_model(
-                "ok" if health_state["health_ok"] else "error",
-                _text(_data(health).get("status") or health_state["label"]),
+            "value": _text(_data(health).get("status") or health_state["label"]),
+            "status": _badge(
+                "ok" if health_state["health_ok"] else "error", health_state["label"]
             ),
             "hint": health_state["detail"],
         },
         {
             "label": "Readiness",
-            "value": ready_data.get("status") or health_state["label"],
-            "status": badge_model(
+            "value": _text(ready_data.get("status") or health_state["label"]),
+            "status": _badge(
                 "ok" if health_state["ready_ok"] else "error",
                 _text(ready_data.get("status") or health_state["label"]),
             ),
@@ -130,14 +155,16 @@ def overview_kpis(
         },
         {
             "label": "Config revision",
-            "value": ready_data.get("config_revision") or "-",
-            "status": badge_model("ok" if ready_data.get("config_revision") else "neutral"),
+            "value": _text(ready_data.get("config_revision") or "-"),
+            "status": _badge("ok" if ready_data.get("config_revision") else "neutral", "active"),
             "hint": "active pipeline",
         },
         {
             "label": "Tenant",
             "value": scope["scope"],
-            "status": badge_model(scope["rbac"], scope["role"]),
+            "status": _badge(
+                "ok" if scope["rbac"] == "RBAC on" else "neutral", scope["rbac"]
+            ),
             "hint": scope["environment"],
         },
     ]
@@ -146,14 +173,16 @@ def overview_kpis(
         if result is None or not _ok(result):
             value = "unavailable"
             status = "error"
+            chip = "unavailable"
         else:
             value = active_label(label, _data(result))
             status = _status_for_value(value)
+            chip = "off" if value == "disabled" else "ok" if status == "ok" else value
         kpis.append(
             {
                 "label": label,
                 "value": value,
-                "status": badge_model(status, value),
+                "status": _badge(status, chip),
                 "hint": "discovery: " + key,
             }
         )
@@ -168,14 +197,14 @@ def component_cards(components: Any) -> List[Dict[str, Any]]:
     cards: List[Dict[str, Any]] = []
     for key, value in source.items():
         if isinstance(value, Mapping):
-            rows = key_value_rows(value)
+            rows = key_value_rows(value, labels={field: field for field in value})
             payload = dict(value)
         else:
-            rows = key_value_rows({"value": value})
+            rows = key_value_rows({"value": value}, labels={"value": "value"})
             payload = {"value": value}
         card = section_card_model(
             _title(key),
-            description=f"{len(rows)} field(s) reported by readiness",
+            description=WIREFRAME_CARD_DESCRIPTION,
             body_html=key_value_markdown(rows),
         )
         card["rows"] = rows
@@ -207,6 +236,12 @@ def raw_detail_drawer(health: Any, ready: Any) -> Dict[str, Any]:
             "ready": _data(ready),
         },
         RAW_EXPANDER_LABEL,
+        labels={
+            "api_health": "api_health",
+            "readiness": "readiness",
+            "config_revision": "config_revision",
+        },
+        note=WIREFRAME_DRAWER_NOTE,
     )
 
 
@@ -259,6 +294,63 @@ def checklist_card_view(
         "completed": completed,
         "total": total,
         "progress": progress,
+        "complete": total > 0 and completed == total,
+        "next": nxt,
+        "card_markdown": section_card_markdown(card),
+    }
+
+
+def wireframe_checklist_card(
+    done: Mapping[str, bool],
+    capabilities: Optional[Iterable[str]] = None,
+) -> Dict[str, Any]:
+    """Build the wireframe 242 guided card from real session flags."""
+    allowed = None if capabilities is None else set(capabilities)
+    rows: List[Dict[str, Any]] = []
+    for key, label, detail, capability in WIREFRAME_CHECKLIST_STEPS:
+        if allowed is not None and capability and capability not in allowed:
+            continue
+        is_done = bool(done.get(key))
+        badge = badge_model("success" if is_done else "pending", "Done" if is_done else "To do")
+        rows.append(
+            {
+                "key": key,
+                "label": label,
+                "detail": detail,
+                "screen": {
+                    "query": "Query Studio",
+                    "trace": "Traces",
+                    "governance": "Governance & Cost",
+                }.get(key),
+                "done": is_done,
+                "badge": badge,
+                "badge_html": badge_markdown(badge),
+            }
+        )
+    completed = sum(1 for row in rows if row["done"])
+    total = len(rows)
+    pending = [row for row in rows if not row["done"] and row["screen"]]
+    nxt = pending[0] if pending else None
+    list_items = "".join(
+        '<li class="genai-checklist-item">'
+        f'{row["badge_html"]} '
+        f'<strong>{escape(row["label"])}</strong>'
+        f'<span class="genai-muted"> - {escape(row["detail"])}</span>'
+        "</li>"
+        for row in rows
+    )
+    card = section_card_model(
+        "Get started - guided card",
+        description=f"{completed} of {total} steps complete for your role",
+        body_html=f'<ol class="genai-checklist">{list_items}</ol>',
+        actions=[f"Next: {nxt['label']}" if nxt else "All available steps complete"],
+    )
+    return {
+        "rows": rows,
+        "card": card,
+        "completed": completed,
+        "total": total,
+        "progress": completed / total if total else 0.0,
         "complete": total > 0 and completed == total,
         "next": nxt,
         "card_markdown": section_card_markdown(card),

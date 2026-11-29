@@ -212,7 +212,6 @@ from ui.journeys import (
 )
 from ui.navigation import (
     can_access,
-    checklist_status,
     effective_capabilities,
     grouped_screens,
     hidden_screens,
@@ -232,12 +231,15 @@ from ui.operations import (
     pending_operation_markdown,
 )
 from ui.overview import (
+    WIREFRAME_COMPONENTS_SECTION,
+    WIREFRAME_FOOTNOTE,
+    WIREFRAME_KPI_SECTION,
     active_label,
-    checklist_card_view,
     component_cards,
     component_cards_markdown,
     overview_kpis,
     raw_detail_drawer,
+    wireframe_checklist_card,
 )
 from ui.palette import (
     KIND_LABELS,
@@ -1252,7 +1254,7 @@ def _render_sidebar_navigation(access: Dict[str, Any]) -> None:
 def _render_get_started(backend_ok: bool) -> None:
     """A guided onboarding card driven by real console session flags (#130, #242)."""
     st.divider()
-    st.subheader("Get started")
+    st.subheader("Get started - guided card")
     if st.session_state.get("checklist_hidden"):
         if st.button("Show checklist", key="show_checklist"):
             st.session_state.checklist_hidden = False
@@ -1270,8 +1272,7 @@ def _render_get_started(backend_ok: bool) -> None:
         "admin": bool(st.session_state.get("last_admin_at")),
     }
     capabilities = (st.session_state.get("access_context") or {}).get("capabilities") or []
-    statuses = checklist_status(done, capabilities)
-    checklist = checklist_card_view(done, capabilities, statuses)
+    checklist = wireframe_checklist_card(done, capabilities)
     st.markdown(checklist["card_markdown"], unsafe_allow_html=True)
     st.progress(
         checklist["progress"],
@@ -1315,8 +1316,10 @@ def screen_overview() -> None:
         "evaluators": api.evaluators(),
     }
     kpis = overview_kpis(health, ready, access, discovery, api_base_url())
+    st.caption(WIREFRAME_KPI_SECTION)
     _render_kpi_strip(kpis)
 
+    st.caption(WIREFRAME_COMPONENTS_SECTION)
     components = ready.data.get("components", {}) if ready.ok else {}
     cards = component_cards(components)
     if cards:
@@ -1333,6 +1336,7 @@ def screen_overview() -> None:
     )
 
     _render_get_started(health.ok and ready.ok)
+    st.caption(WIREFRAME_FOOTNOTE)
 
 
 def _active_label(label: str, data: Dict[str, Any]) -> str:

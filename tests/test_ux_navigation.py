@@ -197,7 +197,7 @@ def test_app_wires_role_navigation_and_checklist():
         "landing_screen(",
         "grouped_screens(",
         "quick_actions_for(",
-        "checklist_status(",
+        "wireframe_checklist_card(",
         "_render_get_started(",
         "Get started",
         "st.session_state.active_screen",

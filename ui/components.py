@@ -411,19 +411,22 @@ def detail_drawer_model(
     payload: Any = None,
     expander_label: Any = DETAIL_EXPANDER_LABEL,
     labels: Optional[Mapping[Any, Any]] = None,
+    note: Any = None,
 ) -> Dict[str, Any]:
     return {
         "title": _text(title) or "Details",
         "summary_rows": key_value_rows(summary, labels=labels),
         "payload": redact_payload(payload if payload is not None else {}),
         "expander_label": _text(expander_label) or DETAIL_EXPANDER_LABEL,
+        "note": _text(note),
     }
 
 
 def detail_drawer_markdown(drawer: Mapping[str, Any]) -> str:
     label = _text(drawer.get("expander_label")) or DETAIL_EXPANDER_LABEL
     body = key_value_markdown(drawer.get("summary_rows") or [])
-    body += f'<p class="genai-muted">{escape(label)} below.</p>'
+    note = _text(drawer.get("note")) or f"{label} below."
+    body += f'<p class="genai-muted">{escape(note)}</p>'
     return section_card_markdown(
         section_card_model(
             drawer.get("title") or "Details",
