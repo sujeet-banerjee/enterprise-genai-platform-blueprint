@@ -632,6 +632,8 @@ def styles(
 .genai-compare-empty {{ margin: 0.5rem 0; }}
 .genai-diff-table th {{ color: var(--genai-muted); font-weight: 600; }}
 .genai-eval-matrix td.genai-metric-best {{ color: var(--genai-success); font-weight: 600; }}
+.genai-eval-wireframe th {{ font-size: var(--genai-font-caption); text-transform: uppercase; letter-spacing: 0.04em; }}
+.genai-eval-empty {{ margin: 0.5rem 0; color: var(--genai-muted); }}
 .genai-waterfall-stage {{ font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: var(--genai-font-caption); }}
 .genai-waterfall-track {{
   display: block;
@@ -984,6 +986,7 @@ def styles(
   .genai-latency-label, .genai-latency-value {{ min-width: 100%; text-align: left; }}
   .genai-score-track {{ width: 100%; }}
   .genai-compare-table, .genai-waterfall-table, .genai-diff-table {{ font-size: var(--genai-font-caption); }}
+  .genai-eval-wireframe {{ font-size: var(--genai-font-caption); }}
   .genai-waterfall-track {{ min-width: 3rem; width: 100%; }}
   .genai-cost-row, .genai-failure-row, .genai-guardrail-row {{ grid-template-columns: 1fr; gap: 0.2rem; }}
   .genai-cost-value, .genai-failure-value, .genai-guardrail-value {{ min-width: 0; text-align: left; }}
