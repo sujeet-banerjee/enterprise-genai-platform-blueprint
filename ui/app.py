@@ -179,15 +179,47 @@ from ui.feedback_view import (
     feedback_view_models,
 )
 from ui.governance import (
-    alert_banner_markdown,
+    WIREFRAME_COST_FOOTNOTE as GOVERNANCE_COST_FOOTNOTE,
+)
+from ui.governance import (
+    WIREFRAME_COST_SECTION as GOVERNANCE_COST_SECTION,
+)
+from ui.governance import (
+    WIREFRAME_FAILURES_SECTION as GOVERNANCE_FAILURES_SECTION,
+)
+from ui.governance import (
+    WIREFRAME_FILTERS_CAPTION as GOVERNANCE_FILTERS_CAPTION,
+)
+from ui.governance import (
+    WIREFRAME_FOOTNOTE as GOVERNANCE_WIREFRAME_FOOTNOTE,
+)
+from ui.governance import (
+    WIREFRAME_GUARDRAIL_LEGEND as GOVERNANCE_GUARDRAIL_LEGEND,
+)
+from ui.governance import (
+    WIREFRAME_GUARDRAILS_SECTION as GOVERNANCE_GUARDRAILS_SECTION,
+)
+from ui.governance import (
+    WIREFRAME_KPI_SECTION as GOVERNANCE_KPI_SECTION,
+)
+from ui.governance import (
+    WIREFRAME_MOCKUP_LABEL as GOVERNANCE_MOCKUP_LABEL,
+)
+from ui.governance import (
     cost_chart_markdown,
     failure_chart_markdown,
     filter_metrics,
-    governance_view_models,
-    guardrail_chart_markdown,
     metrics_to_csv,
     metrics_to_json,
     time_windows,
+    wireframe_alert_markdown,
+    wireframe_governance_view_models,
+)
+from ui.governance import (
+    wireframe_empty_state_markdown as governance_empty_state_markdown,
+)
+from ui.governance import (
+    wireframe_guardrail_markdown as governance_guardrail_markdown,
 )
 from ui.guardrails import (
     chain_cards_markdown,
@@ -2692,6 +2724,7 @@ def screen_evaluation() -> None:
 
 def screen_governance() -> None:
     st.subheader("Governance & Cost")
+    st.caption(GOVERNANCE_MOCKUP_LABEL)
     api = client()
 
     focus = clean_request_id(st.session_state.get("gov_request_id"))
@@ -2716,23 +2749,28 @@ def screen_governance() -> None:
         metrics = metrics_res.data or {}
         st.session_state.last_metrics = metrics
 
-    if gov_status or metrics:
-        views = governance_view_models(gov_status, metrics)
+    views = wireframe_governance_view_models(gov_status, metrics)
+    if views["empty"]:
+        st.markdown(governance_empty_state_markdown(), unsafe_allow_html=True)
+    else:
         if views["alerts"]:
-            st.subheader("Alerts preview")
-            st.markdown(alert_banner_markdown(views["alerts"]), unsafe_allow_html=True)
+            st.caption("Alerts preview")
+            st.markdown(wireframe_alert_markdown(views["alerts"]), unsafe_allow_html=True)
+        st.subheader(GOVERNANCE_KPI_SECTION)
         st.markdown(kpi_strip_markdown(views["kpis"]), unsafe_allow_html=True)
 
         c1, c2 = st.columns(2)
         with c1:
-            st.subheader("Cost breakdown")
+            st.subheader(GOVERNANCE_COST_SECTION)
             st.markdown(cost_chart_markdown(views["cost_rows"]), unsafe_allow_html=True)
+            st.caption(GOVERNANCE_COST_FOOTNOTE)
         with c2:
-            st.subheader("Failures by type")
+            st.subheader(GOVERNANCE_FAILURES_SECTION)
             st.markdown(failure_chart_markdown(views["failure_rows"]), unsafe_allow_html=True)
 
-        st.subheader("Guardrail decisions")
-        st.markdown(guardrail_chart_markdown(views["guardrail_rows"]), unsafe_allow_html=True)
+        st.subheader(GOVERNANCE_GUARDRAILS_SECTION)
+        st.markdown(governance_guardrail_markdown(views["guardrail_rows"]), unsafe_allow_html=True)
+        st.caption(GOVERNANCE_GUARDRAIL_LEGEND)
         guardrails = metrics.get("guardrails") or {}
         by_guardrail = guardrails.get("by_guardrail") or {}
         if by_guardrail:
@@ -2761,20 +2799,33 @@ def screen_governance() -> None:
         with st.expander("Spend window (raw)", expanded=False):
             st.json(gov_status.get("window", {}))
 
-    if metrics:
-        st.subheader("Metrics filters & export")
-        f1, f2, f3, f4 = st.columns(4)
-        windows = time_windows()
-        _ensure_choice("gov_time_range", windows)
-        tw = f1.selectbox("Time range", windows, key="gov_time_range")
-        tenant = f2.text_input("Tenant (filter)", key="gov_tenant")
-        app = f3.text_input("App (filter)", key="gov_app")
-        user = f4.text_input("User (filter)", key="gov_user")
-        _ = filter_metrics(metrics, tenant=tenant, app=app, user=user)
-        st.caption(f"Time range: {tw} | filters: tenant={tenant or '*'} app={app or '*'} user={user or '*'}")
-        e1, e2 = st.columns(2)
-        e1.download_button("Download JSON", data=metrics_to_json(metrics), file_name="metrics.json", mime="application/json")
-        e2.download_button("Download CSV", data=metrics_to_csv(metrics), file_name="metrics.csv", mime="text/csv")
+        if metrics:
+            st.subheader("Metrics filters & export")
+            f1, f2, f3, f4 = st.columns(4)
+            windows = time_windows()
+            _ensure_choice("gov_time_range", windows)
+            tw = f1.selectbox("Time range", windows, key="gov_time_range")
+            tenant = f2.text_input("Tenant (filter)", key="gov_tenant")
+            app = f3.text_input("App (filter)", key="gov_app")
+            user = f4.text_input("User (filter)", key="gov_user")
+            _ = filter_metrics(metrics, tenant=tenant, app=app, user=user)
+            st.caption(
+                f"{GOVERNANCE_FILTERS_CAPTION} | selected: time range={tw} "
+                f"tenant={tenant or '*'} app={app or '*'} user={user or '*'}"
+            )
+            e1, e2 = st.columns(2)
+            e1.download_button(
+                "Download JSON",
+                data=metrics_to_json(metrics),
+                file_name="metrics.json",
+                mime="application/json",
+            )
+            e2.download_button(
+                "Download CSV",
+                data=metrics_to_csv(metrics),
+                file_name="metrics.csv",
+                mime="text/csv",
+            )
 
     with st.expander("Prometheus scrape (advanced)", expanded=False):
         scrape = api.prometheus_metrics()
@@ -2789,6 +2840,7 @@ def screen_governance() -> None:
                 "`pip install -e .[observability]` (prometheus-client)."
             )
 
+    st.caption(GOVERNANCE_WIREFRAME_FOOTNOTE)
     _render_saved_views("governance")
 
 

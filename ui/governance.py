@@ -25,6 +25,29 @@ GUARDRAIL_LEGEND = [
     {"decision": "block", "label": "Block", "tone": "danger"},
 ]
 
+WIREFRAME_MOCKUP_LABEL = "Illustrative mock-up"
+WIREFRAME_KPI_SECTION = "Cost & policy KPIs"
+WIREFRAME_COST_SECTION = "Cost breakdown"
+WIREFRAME_FAILURES_SECTION = "Failures by type"
+WIREFRAME_GUARDRAILS_SECTION = "Guardrail decisions"
+WIREFRAME_COST_FOOTNOTE = (
+    "No per-model time series in /v1/metrics; chart shows available cost dimensions."
+)
+WIREFRAME_GUARDRAIL_LEGEND = (
+    "Legend: Allow (green)   Redact (amber)   Block (red)   cache hits excluded"
+)
+WIREFRAME_FILTERS_CAPTION = (
+    "Filters: time range / tenant / app / user    Export: JSON / CSV    Drill-down: raw expanders"
+)
+WIREFRAME_EMPTY_STATE = (
+    "Governance status and metrics are unavailable. Filters, CSV/JSON export, and "
+    "series stay disabled until backend #312 lands."
+)
+WIREFRAME_FOOTNOTE = (
+    "Pure helpers in ui/governance.py; raw spend and Prometheus payloads stay behind "
+    "labeled expanders; exports and evidence links preserved."
+)
+
 
 def time_windows() -> List[str]:
     return ["Last hour", "Last 24h", "Last 7 days", "All"]
@@ -215,7 +238,7 @@ def alert_banners(status: Mapping[str, Any], metrics: Mapping[str, Any]) -> List
                 "level": "critical",
                 "name": "CostPerRequestLimit",
                 "message": (
-                    f"Mean request cost {format_cost_usd(summary['mean_usd'])} exceeds the "
+                    f"Mean request cost {format_cost_usd(summary['mean_usd'])} exceeds "
                     f"configured cap {format_cost_usd(summary['cap_usd'])}"
                 ),
             },
@@ -347,6 +370,109 @@ def guardrail_chart_markdown(rows: List[Dict[str, Any]]) -> str:
         )
     parts.append("</div>")
     return "".join(parts)
+
+
+def wireframe_alerts(status: Mapping[str, Any], metrics: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    for banner in alert_banners(status, metrics):
+        row = dict(banner)
+        tone = str(row.get("tone") or "info").lower()
+        row["level"] = {
+            "danger": "critical",
+            "warning": "warning",
+            "info": "info",
+        }.get(tone, "info")
+        rows.append(row)
+    return rows
+
+
+def wireframe_alert_markdown(alerts: List[Dict[str, Any]]) -> str:
+    if not alerts:
+        return ""
+    parts: List[str] = []
+    for alert in alerts:
+        tone = str(alert.get("tone") or "info").lower()
+        if tone not in {"danger", "warning", "success", "info"}:
+            tone = "info"
+        level = escape(str(alert.get("level") or "info"))
+        model = alert_model(
+            alert.get("title") or "Governance alert",
+            alert.get("message") or "",
+            tone=tone,
+        )
+        rendered = alert_markdown(model)
+        marker = f'<div class="genai-alert genai-alert-{tone}" role="alert">'
+        rendered = rendered.replace(marker, marker + f'<span class="genai-alert-level">{level}</span>', 1)
+        parts.append(rendered)
+    return "".join(parts)
+
+
+def wireframe_cost_kpis(status: Mapping[str, Any], metrics: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    rows = cost_kpis(status, metrics)
+    for row in rows:
+        if row.get("label") == "Policy cap / request":
+            row["label"] = "Policy cap"
+    return rows
+
+
+def wireframe_cost_rows(status: Mapping[str, Any], metrics: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    return cost_chart_rows(status, metrics)
+
+
+def wireframe_guardrail_rows(metrics: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    rows = guardrail_chart_data(metrics)
+    for row in rows:
+        row["display"] = f"{int(row.get('total') or 0)} decisions"
+    return rows
+
+
+def wireframe_guardrail_markdown(rows: List[Dict[str, Any]]) -> str:
+    if not rows:
+        return '<div class="genai-muted">No guardrail decisions recorded in this window.</div>'
+    parts = ['<div class="genai-guardrail-chart">']
+    for row in rows:
+        segments: List[str] = []
+        for segment in row.get("segments") or []:
+            decision = str(segment.get("decision") or "")
+            count = int(segment.get("count") or 0)
+            width = max(0.0, min(100.0, float(_num(segment.get("width")) or 0.0)))
+            segments.append(
+                f'<span class="genai-guardrail-segment genai-guardrail-{escape(decision)}" '
+                f'style="width:{width:.2f}%" title="{escape(decision)}: {count}"></span>'
+            )
+        total = int(row.get("total") or 0)
+        display = escape(str(row.get("display") or f"{total} decisions"))
+        parts.append(
+            '<div class="genai-guardrail-row">'
+            f'<span class="genai-guardrail-label">{escape(str(row.get("label") or "-"))}</span>'
+            '<span class="genai-guardrail-track">' + "".join(segments) + "</span>"
+            f'<span class="genai-guardrail-value">{display}</span>'
+            "</div>"
+        )
+    parts.append("</div>")
+    parts.append('<div class="genai-guardrail-legend">')
+    for entry in GUARDRAIL_LEGEND:
+        parts.append(
+            f'<span class="genai-guardrail-legend-item genai-guardrail-{entry["decision"]}">'
+            f'{escape(entry["label"])}</span>'
+        )
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def wireframe_empty_state_markdown() -> str:
+    return f'<div class="genai-muted">{escape(WIREFRAME_EMPTY_STATE)}</div>'
+
+
+def wireframe_governance_view_models(status: Mapping[str, Any], metrics: Mapping[str, Any]) -> Dict[str, Any]:
+    return {
+        "kpis": wireframe_cost_kpis(status, metrics),
+        "cost_rows": wireframe_cost_rows(status, metrics),
+        "failure_rows": failure_chart_data(metrics),
+        "guardrail_rows": wireframe_guardrail_rows(metrics),
+        "alerts": wireframe_alerts(status, metrics),
+        "empty": not (bool(status) or bool(metrics)),
+    }
 
 
 def governance_view_models(status: Mapping[str, Any], metrics: Mapping[str, Any]) -> Dict[str, Any]:
