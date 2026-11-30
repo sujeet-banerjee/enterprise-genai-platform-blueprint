@@ -431,6 +431,8 @@ class AccessResponse(BaseModel):
     identity_enabled: bool = False
     subject: Optional[str] = None
     groups: List[str] = []
+    workspace: Optional[str] = None
+    app: Optional[str] = None
     request_id: Optional[str] = None
 
 
@@ -455,4 +457,53 @@ class AdminTenantListResponse(BaseModel):
 class AdminUserListResponse(BaseModel):
     enabled: bool = False
     users: List[Dict[str, Any]] = []
+    request_id: Optional[str] = None
+
+
+class AdminAuthProviderInfo(BaseModel):
+    id: str
+    type: str = "oidc"
+    preset: Optional[str] = None
+    enabled: bool = True
+    priority: int = 0
+    tenant_scope: List[str] = []
+    description: Optional[str] = None
+    issuer: Optional[str] = None
+    audience: Optional[str] = None
+    jwks_uri: Optional[str] = None
+    algorithms: List[str] = []
+    claims: Dict[str, str] = {}
+    group_role_map: Dict[str, str] = {}
+    default_role: Optional[str] = None
+    allow_anonymous: bool = False
+    allow_api_keys: bool = True
+    scim_enabled: bool = False
+
+
+class AdminAuthProvidersResponse(BaseModel):
+    enabled: bool = False
+    default_provider: Optional[str] = None
+    providers: List[AdminAuthProviderInfo] = []
+    request_id: Optional[str] = None
+
+
+class AuthProviderCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider_id: str
+    config: Dict[str, Any] = Field(default_factory=dict)
+
+
+class AuthProviderUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    config: Dict[str, Any] = Field(default_factory=dict)
+
+
+class AuthProviderTestResponse(BaseModel):
+    ok: bool
+    provider_id: Optional[str] = None
+    type: Optional[str] = None
+    errors: List[str] = []
+    tags: List[str] = []
     request_id: Optional[str] = None

@@ -159,7 +159,8 @@ the lifespan startup hook (not at import). Endpoints:
 - `GET /v1/governance/status`, `GET /v1/traces/{request_id}`, `GET /v1/metrics` - governance & observability
 - `GET /metrics` - Prometheus exposition (requires the optional `observability` extra; 503 otherwise)
 - `GET /v1/audit` - read the redacted append-only audit trail (`event_type`/`limit` filters); `/v1/audit/evidence`, `/v1/audit/export`, `/v1/audit/verify` and `POST /v1/audit/purge` add compliance evidence, export, chain verification and retention purge
-- `GET /v1/access` - report the calling persona's role and effective permissions
+- `GET /v1/access` - report the calling persona's role, effective permissions, tenant scope, workspace/app and identity status
+- `GET/POST /v1/admin/auth-providers`, `GET/PATCH/DELETE /v1/admin/auth-providers/{provider_id}`, `POST /v1/admin/auth-providers/{provider_id}:test` - capability-gated registry of OIDC/SCIM/SAML-bridge providers; secrets are env references only and never echoed
 - `GET /v1/tenants` - resolved tenant/workspace/app identity and per-tenant policy
 - `GET /v1/attribution` - request/spend totals grouped by tenant/workspace/app/user/cost_center (`tenant`, `window_seconds` filters)
 - `GET /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}`, `GET /v1/admin/users` - tenant policy admin + identity directory (requires the `admin` or `rebuild` capability)
@@ -321,6 +322,7 @@ All behaviour is driven by YAML in config/:
 - config/api.yaml - API key stub, rebuild gate, batch/store limits and a process-local `rate_limit:` token bucket + in-flight cap (`429 rate_limited`; disabled by default)
 - config/audit.yaml - append-only audit trail (disabled by default; optional JSONL `path`)
 - config/access_control.yaml - RBAC roles/personas, capabilities and request caps (disabled by default)
+- config/auth_providers.yaml - registry of OIDC/SCIM/SAML-bridge providers with presets, tenant scope, deterministic priority and env-only secrets (disabled by default)
 - config/resilience.yaml - provider retries, circuit breaker and LLM failover (disabled by default)
 - config/guardrails.yaml - pluggable input/output guardrail chains, incl. `injection` and `pii` providers, plus adoptable `standard`/`strict` profiles (disabled by default)
 - config/tenants.yaml - tenant/workspace model: identity, per-tenant budget caps/retrieval depth/model allow-lists, config overlays, and the identity-bound `X-Tenant-ID` override allowlist (disabled by default => implicit `default` tenant)
@@ -743,6 +745,36 @@ the next request. A `tenant` claim supplies the tenant when no `X-Tenant-ID`
 header is present. Service-account keys from `access_control.api_keys` still
 work for machine callers. SAML is supported via an OIDC bridge (direct SAML SP
 is deliberately not built in). Off by default (API-key stub unchanged).
+
+**Register multiple IdPs / SCIM providers** - edit `config/auth_providers.yaml`:
+```yaml
+enabled: true
+default_provider: primary
+providers:
+  primary:
+    type: oidc
+    preset: keycloak
+    priority: 10
+    tenant_scope: ["*"]
+    issuer: https://idp.example.com/
+    audience: genai-platform
+    jwks_uri: https://idp.example.com/.well-known/jwks.json
+    group_role_map:
+      platform-admins: admin
+  partner:
+    type: oidc
+    priority: 1
+    tenant_scope: ["partner"]
+    issuer: https://partner-idp.example.com/
+    audience: genai-platform
+    jwks_uri: https://partner-idp.example.com/jwks
+```
+Providers are selected by tenant scope and deterministic priority; `subject`, `groups`,
+`role`, `tenant`, `workspace`, `app`, `email` and `cost_center` claims are mapped to the
+RBAC principal and attribution dimensions. Secrets must be `env:VAR` or `${VAR}` refs;
+raw tokens/keys are rejected and admin responses are redacted. Direct `type: saml` fails
+fast - use `type: saml_bridge` with `bridge_metadata`. Admin CRUD/test routes require the
+`rebuild` (or `admin`) capability. Off by default; legacy `identity.yaml` is used when disabled.
 
 **Report spend per user / cost center (attribution)** - edit
 `config/attribution.yaml`:

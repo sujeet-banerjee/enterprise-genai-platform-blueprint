@@ -411,16 +411,52 @@ class IdentityConfig(_StrictModel):
     algorithms: List[str] = Field(default_factory=list)
     secret: Optional[str] = None
     leeway_seconds: Optional[int] = None
+    subject_claim: Optional[str] = None
     group_claim: Optional[str] = None
     role_claim: Optional[str] = None
     tenant_claim: Optional[str] = None
+    workspace_claim: Optional[str] = None
+    app_claim: Optional[str] = None
     cost_center_claim: Optional[str] = None
+    email_claim: Optional[str] = None
     group_role_map: Dict[str, str] = Field(default_factory=dict)
     default_role: Optional[str] = None
     allow_anonymous: Optional[bool] = None
     allow_api_keys: Optional[bool] = None
     scim: Optional[IdentityScimSection] = None
     saml: Optional[IdentitySamlSection] = None
+
+
+# -- auth_providers.yaml ---------------------------------------------------
+
+
+class AuthProviderEntry(_OpenModel):
+    type: Optional[str] = None
+    preset: Optional[str] = None
+    enabled: Optional[bool] = None
+    priority: Optional[int] = None
+    tenant_scope: List[str] = Field(default_factory=list)
+    description: Optional[str] = None
+    issuer: Optional[str] = None
+    jwks_uri: Optional[str] = None
+    audience: Optional[str] = None
+    algorithms: List[str] = Field(default_factory=list)
+    secret: Optional[str] = None
+    leeway_seconds: Optional[int] = None
+    claims: Dict[str, str] = Field(default_factory=dict)
+    group_role_map: Dict[str, str] = Field(default_factory=dict)
+    default_role: Optional[str] = None
+    allow_anonymous: Optional[bool] = None
+    allow_api_keys: Optional[bool] = None
+    scim: Optional[IdentityScimSection] = None
+    saml: Optional[IdentitySamlSection] = None
+
+
+class AuthProvidersConfig(_StrictModel):
+    enabled: Optional[bool] = None
+    default_provider: Optional[str] = None
+    presets: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    providers: Dict[str, AuthProviderEntry] = Field(default_factory=dict)
 
 
 # -- attribution.yaml ----------------------------------------------------
@@ -564,6 +600,7 @@ SCHEMAS: Dict[str, Any] = {
     "api": ApiConfig,
     "tenants": TenantsConfig,
     "identity": IdentityConfig,
+    "auth_providers": AuthProvidersConfig,
     "attribution": AttributionConfig,
     "acl": AclConfig,
     "access_control": AccessControlConfig,
