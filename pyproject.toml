@@ -9,9 +9,9 @@ description = "Enterprise GenAI / RAG platform blueprint with pluggable, vendor-
 requires-python = ">=3.11"
 dependencies = [
     "fastapi==0.165.0",
-    "openai==3.57.0",
+    "openai==3.60.0",
     "pydantic==2.14.4",
-    "PyYAML==6.0.3",
+    "PyYAML==6.0.4",
     "uvicorn>=0.30.0",
     "torch>=2.4.0",
     "transformers>=4.40.0",
