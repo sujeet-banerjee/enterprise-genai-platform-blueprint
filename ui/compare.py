@@ -32,11 +32,35 @@ OVERRIDE_PATHS = {
     "top_k": ("retrieval", "top_k"),
 }
 TONES = ("better", "worse", "neutral")
+WIREFRAME_MOCKUP_LABEL = "Illustrative mock-up"
+WIREFRAME_COMPONENTS_SECTION = "Pipeline components"
+WIREFRAME_BEFORE_CARD_TITLE = "Before - live pipeline"
+WIREFRAME_AFTER_CARD_TITLE = "After - candidate pipeline"
+WIREFRAME_DELTAS_SECTION = "Component deltas"
+WIREFRAME_OVERRIDES_SECTION = "Applied config overrides"
+WIREFRAME_CHANGE_LEGEND = "Legend: green = added, red = removed, neutral = changed/unchanged"
+WIREFRAME_MISSING_VALUE = "not configured"
+WIREFRAME_CHANGED_LABEL = "changed"
+WIREFRAME_EMPTY_STATE = "Before snapshot unavailable; apply overrides to compare before and after states."
+WIREFRAME_NO_OVERRIDES = "No config overrides were applied in this rebuild."
+WIREFRAME_FOOTNOTE = "Raw payload (redacted) expander - full before/rebuild JSON stays behind disclosure"
 
 __all__ = [
     "COMPONENT_LABELS",
     "OVERRIDE_PATHS",
     "TONES",
+    "WIREFRAME_AFTER_CARD_TITLE",
+    "WIREFRAME_BEFORE_CARD_TITLE",
+    "WIREFRAME_CHANGED_LABEL",
+    "WIREFRAME_CHANGE_LEGEND",
+    "WIREFRAME_COMPONENTS_SECTION",
+    "WIREFRAME_DELTAS_SECTION",
+    "WIREFRAME_EMPTY_STATE",
+    "WIREFRAME_FOOTNOTE",
+    "WIREFRAME_MISSING_VALUE",
+    "WIREFRAME_MOCKUP_LABEL",
+    "WIREFRAME_NO_OVERRIDES",
+    "WIREFRAME_OVERRIDES_SECTION",
     "compare_view_models",
     "component_cards_markdown",
     "component_delta_rows",
@@ -44,6 +68,10 @@ __all__ = [
     "delta_table_markdown",
     "diff_tone",
     "override_delta_rows",
+    "wireframe_compare_view_models",
+    "wireframe_component_cards_markdown",
+    "wireframe_component_rows",
+    "wireframe_empty_state_markdown",
 ]
 
 
@@ -110,6 +138,52 @@ def component_cards_markdown(before: Any, after: Any) -> str:
         description="Candidate pipeline after the rebuild.",
     )
     return f'<div class="genai-diff-cards">{before_card}{after_card}</div>'
+
+
+def wireframe_component_rows(payload: Any) -> List[Dict[str, Any]]:
+    rows = component_rows(payload)
+    for row in rows:
+        if row["missing"]:
+            row["value"] = WIREFRAME_MISSING_VALUE
+    return rows
+
+
+def _wireframe_card(title: str, rows: Sequence[Mapping[str, Any]], changed: bool = False) -> str:
+    fields = "".join(
+        f"<dt>{escape(_text(row.get('label')) or 'value')}</dt>"
+        f"<dd>{escape(_text(row.get('value')) or WIREFRAME_MISSING_VALUE)}</dd>"
+        for row in rows
+    )
+    chip = (
+        f'<span class="genai-compare-chip">{escape(WIREFRAME_CHANGED_LABEL)}</span>'
+        if changed
+        else ""
+    )
+    return (
+        f'<div class="genai-card genai-compare-card">'
+        f"<h4>{escape(title)}</h4>{chip}<dl>{fields}</dl></div>"
+    )
+
+
+def wireframe_component_cards_markdown(before: Any, after: Any) -> str:
+    changed = sum(1 for row in component_delta_rows(before, after) if row["change"] != "unchanged")
+    before_card = _wireframe_card(
+        WIREFRAME_BEFORE_CARD_TITLE,
+        wireframe_component_rows(before),
+    )
+    after_card = _wireframe_card(
+        WIREFRAME_AFTER_CARD_TITLE,
+        wireframe_component_rows(after),
+        changed=bool(changed),
+    )
+    return f'<div class="genai-diff-cards">{before_card}{after_card}</div>'
+
+
+def wireframe_empty_state_markdown() -> str:
+    return (
+        f'<div class="genai-card genai-muted genai-compare-empty">'
+        f"{escape(WIREFRAME_EMPTY_STATE)}</div>"
+    )
 
 
 def diff_tone(before: Any, after: Any) -> str:
@@ -287,3 +361,26 @@ def compare_view_models(
         "revision": revision,
         "raw": redact_payload({"before": dict(before_payload), "rebuild": dict(rebuild_payload)}),
     }
+
+
+def wireframe_compare_view_models(
+    before_ready: Any,
+    rebuild: Any,
+    before_config: Optional[Mapping[str, Any]] = None,
+) -> Dict[str, Any]:
+    views = compare_view_models(before_ready, rebuild, before_config)
+    before_components = _mapping(_mapping(before_ready).get("components"))
+    after_components = _mapping(_mapping(rebuild).get("components"))
+    views["cards"] = wireframe_component_cards_markdown(before_components, after_components)
+    views["empty"] = not views["before_available"]
+    views["empty_state"] = wireframe_empty_state_markdown()
+    views["mockup"] = WIREFRAME_MOCKUP_LABEL
+    views["legend"] = WIREFRAME_CHANGE_LEGEND
+    views["footnote"] = WIREFRAME_FOOTNOTE
+    views["no_overrides"] = WIREFRAME_NO_OVERRIDES
+    views["sections"] = {
+        "components": WIREFRAME_COMPONENTS_SECTION,
+        "deltas": WIREFRAME_DELTAS_SECTION,
+        "overrides": WIREFRAME_OVERRIDES_SECTION,
+    }
+    return views
