@@ -48,8 +48,9 @@ tenants:
       retrieval:
         top_k: 2
 
-# Optional API-key -> tenant mapping. Keys are never stored in the repo; this is
-# a placeholder that operators fill in locally.
+# Optional API-key -> tenant mapping for legacy service-account keys. Keys are
+# never stored in the repo. Managed per-tenant keys live in the typed repository
+# and are configured under api.api_keys in config/api.yaml (issue #300).
 api_keys: {}
 
 # Principals allowed to select a different tenant with X-Tenant-ID when identity

@@ -161,6 +161,7 @@ the lifespan startup hook (not at import). Endpoints:
 - `GET /v1/audit` - read the redacted append-only audit trail (`event_type`/`limit` filters); `/v1/audit/evidence`, `/v1/audit/export`, `/v1/audit/verify` and `POST /v1/audit/purge` add compliance evidence, export, chain verification and retention purge
 - `GET /v1/access` - report the calling persona's role, effective permissions, tenant scope, workspace/app and identity status
 - `GET/POST /v1/admin/auth-providers`, `GET/PATCH/DELETE /v1/admin/auth-providers/{provider_id}`, `POST /v1/admin/auth-providers/{provider_id}:test` - capability-gated registry of OIDC/SCIM/SAML-bridge providers; secrets are env references only and never echoed
+- `GET/POST /v1/admin/tenants/{tenant_id}/api-keys`, `POST .../api-keys/{key_id}:rotate`, `DELETE .../api-keys/{key_id}` - per-tenant API-key lifecycle (`X-API-Key`); raw secrets are shown once, storage keeps an HMAC digest + visible prefix only (off by default; requires `rebuild`/`admin`)
 - `GET /v1/tenants` - resolved tenant/workspace/app identity and per-tenant policy
 - `GET /v1/attribution` - request/spend totals grouped by tenant/workspace/app/user/cost_center (`tenant`, `window_seconds` filters)
 - `GET /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}`, `GET /v1/admin/users` - tenant policy admin + identity directory (requires the `admin` or `rebuild` capability)
@@ -319,7 +320,7 @@ All behaviour is driven by YAML in config/:
 - config/governance.yaml - cost/retrieval-policy governance (enabled, cost cap, safety margin)
 - config/observability.yaml - logging, redaction toggle, sensitive patterns, PII/DLP scrubbing (`pii:` block) and OTel tracing (`otel:` block), all disabled by default
 - config/prompt_config.yaml - prompt profiles
-- config/api.yaml - API key stub, rebuild gate, batch/store limits and a process-local `rate_limit:` token bucket + in-flight cap (`429 rate_limited`; disabled by default)
+- config/api.yaml - API key stub, opt-in per-tenant `api_keys:` (HMAC-digested, rotatable), rebuild gate, batch/store limits and a process-local `rate_limit:` token bucket + in-flight cap (`429 rate_limited`; disabled by default)
 - config/audit.yaml - append-only audit trail (disabled by default; optional JSONL `path`)
 - config/access_control.yaml - RBAC roles/personas, capabilities and request caps (disabled by default)
 - config/auth_providers.yaml - registry of OIDC/SCIM/SAML-bridge providers with presets, tenant scope, deterministic priority and env-only secrets (disabled by default)
@@ -745,6 +746,26 @@ the next request. A `tenant` claim supplies the tenant when no `X-Tenant-ID`
 header is present. Service-account keys from `access_control.api_keys` still
 work for machine callers. SAML is supported via an OIDC bridge (direct SAML SP
 is deliberately not built in). Off by default (API-key stub unchanged).
+
+**Enable per-tenant API keys** - set an HMAC secret and edit `config/api.yaml`:
+
+```bash
+export GENAI_API_KEYS_HMAC_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+```
+
+```yaml
+api_keys:
+  enabled: true
+  hmac_secret_env: GENAI_API_KEYS_HMAC_SECRET
+  key_prefix: gak_
+  default_roles: ["viewer"]
+  max_page_size: 100
+```
+
+Create/rotate/revoke keys with the admin endpoints in `/docs`. The raw key is
+returned only at creation; only a visible prefix and HMAC digest are stored.
+Bearer tokens take precedence over `X-API-Key`, and a key's tenant must match
+`X-Tenant-ID` when tenant binding is enabled (403 otherwise). Off by default.
 
 **Register multiple IdPs / SCIM providers** - edit `config/auth_providers.yaml`:
 ```yaml
