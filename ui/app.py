@@ -78,7 +78,23 @@ from ui.audit_view import (
 )
 from ui.client import ApiClient, ApiResult
 from ui.common import api_base_url, latency_rows, metric_rows, require_ok
-from ui.compare import compare_view_models, delta_table_markdown
+from ui.compare import (
+    WIREFRAME_CHANGE_LEGEND,
+    WIREFRAME_DELTAS_SECTION,
+    WIREFRAME_MOCKUP_LABEL,
+    WIREFRAME_OVERRIDES_SECTION,
+    delta_table_markdown,
+    wireframe_compare_view_models,
+)
+from ui.compare import (
+    WIREFRAME_COMPONENTS_SECTION as COMPARE_WIREFRAME_COMPONENTS_SECTION,
+)
+from ui.compare import (
+    WIREFRAME_FOOTNOTE as COMPARE_WIREFRAME_FOOTNOTE,
+)
+from ui.compare import (
+    wireframe_empty_state_markdown as wireframe_compare_empty_state_markdown,
+)
 from ui.components import (
     DETAIL_EXPANDER_LABEL,
     alert_markdown,
@@ -1954,6 +1970,7 @@ def _render_query_result(item: Dict[str, Any], query: str = "") -> None:
 
 def screen_compare() -> None:
     st.subheader("Compare (what-if)")
+    st.caption(WIREFRAME_MOCKUP_LABEL)
     api = client()
 
     st.caption("Rebuild the live pipeline with config overrides, then run A/B queries.")
@@ -1987,18 +2004,18 @@ def screen_compare() -> None:
             rebuild = api.rebuild(overrides)
         if not require_ok(rebuild):
             return
-        views = compare_view_models(
+        views = wireframe_compare_view_models(
             before_ready.data if before_ready.ok else {},
             rebuild.data,
             before_config.data if before_config.ok else {},
         )
         st.success(f"Rebuilt at revision {views['revision']}")
         st.markdown(kpi_strip_markdown(views["kpis"]), unsafe_allow_html=True)
-        if not views["before_available"]:
-            st.caption("Before snapshot unavailable; the after-state is still shown.")
-        st.subheader("Pipeline components")
+        if views["empty"]:
+            st.markdown(wireframe_compare_empty_state_markdown(), unsafe_allow_html=True)
+        st.subheader(COMPARE_WIREFRAME_COMPONENTS_SECTION)
         st.markdown(views["cards"], unsafe_allow_html=True)
-        st.subheader("Component deltas")
+        st.subheader(WIREFRAME_DELTAS_SECTION)
         st.markdown(
             responsive_table_markdown(
                 views["components"],
@@ -2008,7 +2025,8 @@ def screen_compare() -> None:
             ),
             unsafe_allow_html=True,
         )
-        st.subheader("Applied config overrides")
+        st.caption(WIREFRAME_CHANGE_LEGEND)
+        st.subheader(WIREFRAME_OVERRIDES_SECTION)
         if views["overrides"]:
             st.markdown(
                 responsive_table_markdown(
@@ -2020,7 +2038,8 @@ def screen_compare() -> None:
                 unsafe_allow_html=True,
             )
         else:
-            st.caption("No config overrides were applied in this rebuild.")
+            st.caption(views["no_overrides"])
+        st.caption(COMPARE_WIREFRAME_FOOTNOTE)
         with st.expander(DETAIL_EXPANDER_LABEL, expanded=False):
             st.json(views["raw"])
         after = api.query(query, include_trace=False)

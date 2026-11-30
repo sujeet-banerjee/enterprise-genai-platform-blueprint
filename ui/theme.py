@@ -619,6 +619,17 @@ def styles(
   gap: 0.75rem;
 }}
 .genai-diff-cards .genai-card {{ height: 100%; }}
+.genai-compare-card h4 {{ margin-bottom: 0.35rem; }}
+.genai-compare-chip {{
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.14);
+  color: inherit;
+  font-size: var(--genai-font-caption);
+}}
+.genai-compare-empty {{ margin: 0.5rem 0; }}
 .genai-diff-table th {{ color: var(--genai-muted); font-weight: 600; }}
 .genai-eval-matrix td.genai-metric-best {{ color: var(--genai-success); font-weight: 600; }}
 .genai-waterfall-stage {{ font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: var(--genai-font-caption); }}
