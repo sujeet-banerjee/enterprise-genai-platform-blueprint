@@ -151,12 +151,31 @@ from ui.evaluation import (
     parse_dataset_json,
 )
 from ui.evaluation_view import (
+    WIREFRAME_CHART_SECTION,
+    WIREFRAME_EXPERIMENT_SECTION,
+    WIREFRAME_JOB_SECTION,
+    WIREFRAME_MATRIX_LEGEND,
+    WIREFRAME_MATRIX_SECTION,
+    WIREFRAME_RAW_LABEL,
+    WIREFRAME_SECTIONS_LABEL,
     comparison_chart_data,
     comparison_matrix_markdown,
     comparison_matrix_rows,
     evaluation_section_cards,
     experiment_status_view,
     job_status_markdown,
+    wireframe_comparison_markdown,
+    wireframe_dataset_caption,
+    wireframe_experiment_caption,
+    wireframe_job_empty_state_markdown,
+    wireframe_results_caption,
+    wireframe_run_caption,
+)
+from ui.evaluation_view import (
+    WIREFRAME_MOCKUP_LABEL as EVALUATION_WIREFRAME_MOCKUP_LABEL,
+)
+from ui.evaluation_view import (
+    wireframe_comparison_rows as evaluation_wireframe_comparison_rows,
 )
 from ui.evidence import (
     AUDIT_SCREEN,
@@ -2238,6 +2257,7 @@ def _eval_jobs_panel_body(api: ApiClient) -> None:
     store = get_job_store()
     history = store.list()
     if not history:
+        st.markdown(wireframe_job_empty_state_markdown(), unsafe_allow_html=True)
         st.info(
             "No evaluation jobs yet. Pick a dataset above and start a background job."
         )
@@ -2508,12 +2528,14 @@ def _render_dataset_studio() -> None:
 
 def screen_evaluation() -> None:
     st.subheader("Evaluation")
+    st.caption(EVALUATION_WIREFRAME_MOCKUP_LABEL)
     api = client()
 
     st.caption(
         "Score a query/response pair with an evaluator. `retrieved_docs` is auto-retrieved "
         "from the live pipeline, so the evaluator judges your response against real context."
     )
+    st.subheader(WIREFRAME_SECTIONS_LABEL)
 
     datasets = available_datasets()
     ds_map = {ds.label: ds for ds in datasets}
@@ -2523,15 +2545,15 @@ def screen_evaluation() -> None:
         "Dataset", dataset_labels, key="evaluation_dataset_choice"
     )
     chosen = ds_map[dataset_choice]
-    dataset_cards = evaluation_section_cards(
-        {
-            "label": chosen.label,
-            "description": chosen.description,
-            "docs_count": chosen.docs_count,
-            "cases_count": chosen.cases_count,
-        }
-    )
+    dataset_payload = {
+        "label": chosen.label,
+        "description": chosen.description,
+        "docs_count": chosen.docs_count,
+        "cases_count": chosen.cases_count,
+    }
+    dataset_cards = evaluation_section_cards(dataset_payload)
     st.markdown(dataset_cards["dataset"], unsafe_allow_html=True)
+    st.caption(wireframe_dataset_caption(dataset_payload))
 
     query = st.text_input("Query", key="eval_query")
     response = st.text_area("Response", key="eval_response")
@@ -2543,14 +2565,14 @@ def screen_evaluation() -> None:
     with gt_col:
         ground_truth = st.text_input("Ground truth (optional)", key="eval_ground_truth")
 
-    run_cards = evaluation_section_cards(
-        run={
-            "evaluator": evaluator,
-            "query": query,
-            "ground_truth": bool(ground_truth),
-        }
-    )
+    run_payload = {
+        "evaluator": evaluator,
+        "query": query,
+        "ground_truth": bool(ground_truth),
+    }
+    run_cards = evaluation_section_cards(run=run_payload)
     st.markdown(run_cards["run"], unsafe_allow_html=True)
+    st.caption(wireframe_run_caption(run_payload))
     st.caption(ground_truth_hint(evaluator))
 
     if st.button("Evaluate", key="eval_run"):
@@ -2565,12 +2587,7 @@ def screen_evaluation() -> None:
             st.session_state.last_evaluation_result = result.data
             result_cards = evaluation_section_cards(results=result.data)
             st.markdown(result_cards["results"], unsafe_allow_html=True)
-            st.write(f"Evaluator: `{result.data.get('evaluator')}`")
-            st.caption(
-                f"docs_source: {result.data.get('docs_source')} | "
-                f"num_retrieved_docs: {result.data.get('num_retrieved_docs')} | "
-                f"ground_truth_used: {result.data.get('ground_truth_used')}"
-            )
+            st.caption(wireframe_results_caption(result.data))
             metrics = result.data.get("metrics", {})
             if metrics:
                 with st.expander("Metrics with explanations"):
@@ -2599,6 +2616,7 @@ def screen_evaluation() -> None:
 
     st.divider()
     st.subheader("Dataset evaluation (background jobs)")
+    st.caption(WIREFRAME_JOB_SECTION)
     st.caption(
         "Each dataset case runs `POST /v1/query` and then `POST /v1/evaluate` in a "
         "background job, so the console stays usable. Progress, per-case failure "
@@ -2706,6 +2724,7 @@ def screen_evaluation() -> None:
 
     st.divider()
     st.subheader("Comparison matrix")
+    st.caption(WIREFRAME_MATRIX_SECTION)
     runs = st.session_state.get("evaluation_runs") or []
     if st.session_state.get("last_evaluation_result"):
         runs = list(runs) + [st.session_state["last_evaluation_result"]]
@@ -2717,20 +2736,34 @@ def screen_evaluation() -> None:
         runs = list(dedup.values())[-10:]
         st.session_state.evaluation_runs = runs
     matrix_rows = comparison_matrix_rows(runs)
-    if matrix_rows:
+    wireframe_rows = evaluation_wireframe_comparison_rows(matrix_rows)
+    if wireframe_rows:
         st.markdown(
             responsive_table_markdown(
-                matrix_rows,
-                table_markdown=comparison_matrix_markdown(matrix_rows),
+                wireframe_rows,
+                table_markdown=wireframe_comparison_markdown(wireframe_rows),
                 title_columns=["run"],
-                class_name="evaluation-comparison",
+                class_name="evaluation-comparison genai-eval-wireframe",
             ),
             unsafe_allow_html=True,
         )
+        st.caption(WIREFRAME_MATRIX_LEGEND)
+        with st.expander("Full metric names", expanded=False):
+            st.markdown(
+                responsive_table_markdown(
+                    matrix_rows,
+                    table_markdown=comparison_matrix_markdown(matrix_rows),
+                    title_columns=["run"],
+                    class_name="evaluation-comparison-full",
+                ),
+                unsafe_allow_html=True,
+            )
         chart_data = comparison_chart_data(matrix_rows)
         if chart_data:
+            st.caption(WIREFRAME_CHART_SECTION)
             st.bar_chart(chart_data)
     else:
+        st.markdown(wireframe_comparison_markdown(wireframe_rows), unsafe_allow_html=True)
         st.caption("Run evaluations above to build a comparison matrix.")
 
     st.divider()
@@ -2748,8 +2781,10 @@ def screen_evaluation() -> None:
             st.session_state.last_experiment_id = launch.data.get("id")
             st.session_state.eval_exp_id = launch.data.get("id") or ""
             launch_view = experiment_status_view(launch.data)
+            st.caption(WIREFRAME_EXPERIMENT_SECTION)
             st.markdown(launch_view["markdown"], unsafe_allow_html=True)
-            with st.expander(DETAIL_EXPANDER_LABEL, expanded=False):
+            st.caption(wireframe_experiment_caption(launch_view))
+            with st.expander(WIREFRAME_RAW_LABEL, expanded=False):
                 st.json(launch_view["raw"])
 
     if "eval_exp_id" not in st.session_state:
@@ -2761,8 +2796,10 @@ def screen_evaluation() -> None:
         poll = api.get_experiment(exp_id)
         if require_ok(poll):
             poll_view = experiment_status_view(poll.data)
+            st.caption(WIREFRAME_EXPERIMENT_SECTION)
             st.markdown(poll_view["markdown"], unsafe_allow_html=True)
-            with st.expander(DETAIL_EXPANDER_LABEL, expanded=False):
+            st.caption(wireframe_experiment_caption(poll_view))
+            with st.expander(WIREFRAME_RAW_LABEL, expanded=False):
                 st.json(poll_view["raw"])
 
     _render_saved_views("evaluation")
