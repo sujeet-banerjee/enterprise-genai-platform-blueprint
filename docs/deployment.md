@@ -45,6 +45,7 @@ aggregate at the edge where global behaviour is required.
 | `HF_HOME` | Hugging Face libraries | Weight cache location (mount it) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTel SDK | Collector target when `observability.otel.endpoint` is empty (the shipped default); setting `otel.endpoint` explicitly wins |
 | `GENAI_API_KEY` | — (not read directly) | Convenience name: reference it from config as `api_key: env:GENAI_API_KEY` (API key) or in `config/access_control.yaml` `api_keys` |
+| `GENAI_API_KEYS_HMAC_SECRET` | `app/main.py` → `TenantApiKeyService` | HMAC key for managed per-tenant API keys; required only when `api.api_keys.enabled: true` (fail-fast otherwise) |
 | `JWT_SECRET` | `core/config/secrets.py` | Example name for `identity.secret` or `auth_providers.providers.<id>.secret: env:JWT_SECRET` (HS256 local/testing only; production uses `jwks_uri`) |
 | `SCIM_BEARER_TOKEN` | `core/config/secrets.py` | Example name for `identity.scim.tokens` / `auth_providers.providers.<id>.scim.tokens` (IdP provisioning token; never logged) |
 

@@ -46,7 +46,7 @@ resistance to an adaptive attacker, and the tests are not an accreditation artif
 
 | Control | Shipped default | Evidence | Residual limitation |
 | --- | --- | --- | --- |
-| API key + OIDC/JWT authentication | Off (`api.require_api_key: false`, `identity.enabled: false`) | `test_identity.py`, `test_security_qualification.py` | Open by default; must be enabled before shared exposure |
+| API key + OIDC/JWT authentication | Off (`api.require_api_key: false`, `api.api_keys.enabled: false`, `identity.enabled: false`) | `test_identity.py`, `test_api_keys.py`, `test_security_qualification.py` | Open by default; must be enabled before shared exposure |
 | RBAC capabilities per role | Off (`access_control.enabled: false`) | `test_identity.py`, `test_security_qualification.py` | Unknown key gets `admin` when enabled with shipped roles unless `default_role` is lowered |
 | Tenant isolation (cache/history/audit/experiments) | Off (`tenants.enabled: false`) | `test_tenancy.py`, `test_tenant_header_binding.py`, `test_security_qualification.py` | Binding requires `identity.enabled`; identity-disabled tenancy remains gateway-trust (see F-01) |
 | Permission-aware retrieval (ACL filtering) | Off (`acl.enabled: false`) | `test_acl_retrieval.py` | Only documents carrying ACL metadata are constrained by it |
@@ -71,7 +71,7 @@ most findings below require the adopter to expose a demo default or add a front 
 | F-05 | CodeQL was advisory (not a required check); no dependency-audit or container-image scan gate in CI | Medium | Supply-chain regression merging with an open alert | **Fixed** (#225): CodeQL, pip-audit and Trivy are required; waivers are explicit and expiring | bot-uni | #225; scanning table and waiver policy below |
 | F-06 | `pytest==9.0.2` is affected by GHSA-6w46-j5rx-g56g (dev/test dependency, vulnerable tmpdir handling) | Medium | Local/CI test execution with untrusted tmp content | **Mitigated** in this PR (9.0.3) | bot-uni | Dependabot alert 1-3; `requirements.txt`, `pyproject.toml` |
 | F-07 | Run history, approvals and audit are in memory by default; restart loses evidence and a host compromise can rewrite it | Medium (integrity/availability) | Operator failure or host compromise | **Tracked** | bot-uni | #206; `docs/production-readiness.md` §1 |
-| F-08 | API keys and SCIM tokens are static shared secrets compared as plain strings; no rotation, hashing or KMS integration | Medium | Credential leakage via environment or file read | **Accepted** (TLS + secret manager + rotation required) | adopter | `config/identity.yaml`, `docs/deployment.md` |
+| F-08 | API keys and SCIM tokens are static shared secrets compared as plain strings; no rotation, hashing or KMS integration | Medium | Credential leakage via environment or file read | **Mitigated** (#300): managed tenant keys are HMAC-digested, rotatable and revocable; legacy shared keys and SCIM tokens remain operator-managed | bot-uni | `config/api.yaml`, `core/services/api_keys.py`, `tests/test_api_keys.py` |
 | F-09 | No independent penetration test, code audit or certification has been performed | Informational | — | **Not performed** | maintainer | This document, external assessment section |
 | F-10 | Audit purge is a single-principal operation for the `governance` role; no dual control or immutable external anchor | Low | Privileged insider | **Accepted** (hash chain + export/verify available) | maintainer | `test_immutable_audit.py` |
 | F-11 | `/metrics` is unauthenticated by design (scraper path) and may reveal tenant/denial/failure labels | Low | Network observer with reach to the port | **Accepted** (restrict at network layer) | adopter | `app/ops_api.py`, `docs/deployment.md` |
@@ -105,6 +105,22 @@ post-hoc spend guard. Each replica enforces its own limit, so a gateway/WAF is
 still responsible for global edge protection and distributed quotas.
 `tests/test_rate_limits.py` exercises within-limit requests, per-key/tenant
 isolation, 429/Retry-After, the in-flight cap, disabled mode and the metric.
+
+### F-08 remediation and residual risk (mitigated in #300)
+
+`api.api_keys.enabled` opts into per-tenant keys supplied via `X-API-Key`. Creation
+returns the raw value once; storage keeps only a visible prefix and an HMAC-SHA-256
+digest keyed by `GENAI_API_KEYS_HMAC_SECRET`. Rotate/revoke endpoints invalidate old
+digests immediately, and lifecycle events are redacted in the audit trail. Keys bind
+their tenant, so a conflicting `X-Tenant-ID` returns `403 forbidden_tenant_scope`;
+bearer tokens take precedence over `X-API-Key`. Unknown keys with the managed prefix
+return `401` rather than silently falling through to the legacy key.
+
+Residual risk: the legacy global key in `config/api.yaml` and SCIM bearer tokens are
+still static shared secrets and should be stored in a secret manager and rotated by the
+operator. TLS and gateway edge controls remain required. Managed keys are process-local
+when `config/persistence.yaml` uses the default `memory` backend; use `sqlite`/`postgres`
+for multi-replica deployments.
 
 ## Dependency, container and secret scanning
 

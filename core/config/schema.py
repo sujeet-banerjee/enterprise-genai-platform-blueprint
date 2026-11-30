@@ -244,9 +244,18 @@ class OperationsConfig(BaseModel):
     list_limit_max: Optional[int] = Field(default=None, ge=1)
 
 
+class ApiKeysConfig(_StrictModel):
+    enabled: Optional[bool] = None
+    hmac_secret_env: Optional[str] = None
+    key_prefix: Optional[str] = None
+    default_roles: Optional[List[str]] = None
+    max_page_size: Optional[int] = None
+
+
 class ApiConfig(_StrictModel):
     require_api_key: Optional[bool] = None
     api_key: Optional[str] = None
+    api_keys: Optional[ApiKeysConfig] = None
     allow_rebuild: Optional[bool] = None
     history_max_runs: Optional[int] = None
     trace_store_max: Optional[int] = None

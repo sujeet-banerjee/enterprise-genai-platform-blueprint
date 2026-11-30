@@ -117,6 +117,9 @@ non-trivial consumer and living proof that the contract is sufficient.
   /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}` and `GET /v1/admin/users`
   expose the capability-gated read/update surface used by the console **Admin** screen
   (#57), while `/v1/admin/auth-providers*` manages provider config with env-only secrets.
+  `api.api_keys` in `config/api.yaml` opts into per-tenant `X-API-Key` credentials (#300):
+  only an HMAC digest and visible prefix are persisted, and the admin lifecycle endpoints
+  never echo raw secrets after creation.
 - **Guardrails** — input/output chains built from `config/guardrails.yaml`
   (`injection`, `pii`, `deny_list`, `schema_validator`, plus profiles); blocks return
   **403** with the failure taxonomy, decisions appear in results/traces/metrics/audit.
@@ -153,7 +156,7 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 | 7 | `GET /v1/models`, `/v1/embedding-models` | Introspection | registry listings + active flags + active generation config |
 | 8 | `GET /v1/retrievers`, `/v1/rerankers`, `/v1/evaluators` | Introspection | providers, default retriever, effective similarity metric, enabled flags |
 | 9 | `GET /v1/guardrails` | Introspection | enabled/profile/providers + resolved input/output chains (previewable while disabled); per-section build errors reported, not raised |
-| 10 | `GET /v1/access` | Introspection | RBAC roles/personas, capabilities, request caps (config-driven, disabled by default); includes the caller's resolved tenant |
+| 10 | `GET /v1/access` | Introspection | RBAC roles/personas, capabilities, request caps (config-driven, disabled by default); includes the caller's resolved tenant and `auth_method` (`anonymous`, `api_key`, `tenant_api_key`, or the IdP method) |
 | 10b | `GET /v1/tenants` | Introspection | tenant/workspace/app identity + per-tenant policy (budget cap, retrieval depth, model allow-list, overlays); caller's resolved tenant + all configured tenants (#48) |
 | 10c | `GET/POST/DELETE /scim/v2/Users` (`/scim/v2/Users/{user_id}`), `/scim/v2/Groups` (`/scim/v2/Groups/{group_id}`) | Provisioning | SCIM 2.0 user/group lifecycle; dedicated SCIM bearer token; group membership feeds IdP-group -> RBAC role mapping (#49) |
 | 10d | `GET /v1/attribution` | Governance | request/spend totals grouped by tenant/workspace/app/user/cost_center over a rolling window (`tenant`, `window_seconds` filters) (#50) |
@@ -164,6 +167,8 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 | 10i | `GET /v1/admin/auth-providers`, `POST /v1/admin/auth-providers` | Admin | list or upsert OIDC/SCIM/SAML-bridge providers from `config/auth_providers.yaml`; capability-gated (`rebuild`/`admin`); env-only secrets, never echoed (#299) |
 | 10j | `GET /v1/admin/auth-providers/{provider_id}`, `PATCH /v1/admin/auth-providers/{provider_id}`, `DELETE /v1/admin/auth-providers/{provider_id}` | Admin | inspect, patch or delete a provider definition; 404 for unknown ids, 400 for literal secrets or unsupported providers (#299) |
 | 10k | `POST /v1/admin/auth-providers/{provider_id}:test` | Admin | validate issuer/audience/jwks/secret and claim requirements before adoption; direct SAML reports a bridge-required error instead of failing startup (#299) |
+| 10l | `GET /v1/admin/tenants/{tenant_id}/api-keys`, `POST /v1/admin/tenants/{tenant_id}/api-keys` | Admin | list or create per-tenant API keys; raw key is returned only once at creation; persisted records contain a visible prefix and HMAC digest only; capability-gated (`rebuild`/`admin`) and tenant-scoped (#300) |
+| 10m | `POST /v1/admin/tenants/{tenant_id}/api-keys/{key_id}:rotate`, `DELETE /v1/admin/tenants/{tenant_id}/api-keys/{key_id}` | Admin | rotate or revoke a tenant key; previous digests stop authenticating immediately; redacted `api_key` audit events record lifecycle changes (#300) |
 | 11 | `POST /v1/evaluate` | Evaluation | active or named evaluator; auto-retrieval; ground truth only when supported |
 | 11a | `GET /v1/eval/trends` | Evaluation | metric trend series/summaries over recent eval points (tenant-scoped) |
 | 11b | `GET /v1/eval/alerts` | Evaluation | regression alerts derived from `eval_datasets.regression` thresholds (firing/warning/critical) |

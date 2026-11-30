@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.api_key_api import register_api_key_routes
 from app.approval_api import register_approval_routes
 from app.audit_api import register_audit_routes
 from app.auth_provider_api import register_auth_provider_routes
@@ -45,6 +46,7 @@ from core.config.generation_config import GenerationConfig
 from core.repositories import build_repositories
 from core.services.access_control import AccessController
 from core.services.acl import AclSettings
+from core.services.api_keys import ApiKeyError, ApiKeySettings, TenantApiKeyService
 from core.services.attribution import (
     AttributionContext,
     AttributionSettings,
@@ -61,6 +63,7 @@ from core.services.identity import (
     IdentityAuthError,
     IdentityResolver,
     JwtVerifier,
+    Principal,
     ScimDirectory,
 )
 from core.services.operation_jobs import OperationJobsService
@@ -296,6 +299,7 @@ def create_app(
     batch_max_workers = int(api_config.get("batch_max_workers", 4))
     approvals_page_size_max = int(api_config.get("approvals_page_size_max", 100))
     rate_limit_settings = RateLimitSettings.from_config(api_config)
+    api_key_settings = ApiKeySettings.from_config(api_config)
 
     access_config = _load_config(access_control_config_path) or {}
     access_controller = AccessController.from_config(access_config)
@@ -409,6 +413,11 @@ def create_app(
         except Exception:
             application.state.repositories = None
         repositories = getattr(application.state, "repositories", None)
+        application.state.api_keys = TenantApiKeyService(
+            repositories.tenant_api_keys if repositories is not None else None,
+            api_key_settings,
+            access=access_controller,
+        )
         if repositories is not None:
             auth_provider_registry.repository = repositories.auth_providers
             auth_provider_registry._load_persisted()
@@ -545,6 +554,8 @@ def create_app(
             return "rebuild"
         if path.startswith("/v1/admin/auth-providers"):
             return "rebuild"
+        if path.startswith("/v1/admin/tenants/") and "/api-keys" in path:
+            return "rebuild"
         if path == "/v1/approvals" or path.startswith("/v1/approvals/"):
             return "approve"
         if path == "/v1/audit/purge":
@@ -633,7 +644,69 @@ def create_app(
             return response
 
         principal = None
-        if current_identity.enabled and request.url.path not in _PUBLIC_PATHS:
+        tenant_key_record: Dict[str, Any] | None = None
+        key_capabilities: list[str] | None = None
+        effective_identity_enabled = current_identity.enabled
+        bearer_present = bool(authorization and authorization.lower().startswith("bearer "))
+        api_key_service = getattr(application.state, "api_keys", None)
+        if (
+            not bearer_present
+            and provided_key
+            and request.url.path not in _PUBLIC_PATHS
+            and isinstance(api_key_service, TenantApiKeyService)
+            and api_key_service.enabled
+        ):
+            try:
+                tenant_key_record = api_key_service.authenticate(provided_key)
+            except ApiKeyError as exc:
+                return JSONResponse(
+                    status_code=401,
+                    content=_error_envelope(
+                        str(exc),
+                        FailureType.UNAUTHORIZED.value,
+                        list(exc.failure_tags),
+                        request_id,
+                    ),
+                    headers={"X-Request-ID": request_id},
+                )
+            if tenant_key_record is None and provided_key.startswith(
+                api_key_service.settings.key_prefix
+            ):
+                return JSONResponse(
+                    status_code=401,
+                    content=_error_envelope(
+                        "Unknown API key.",
+                        FailureType.UNAUTHORIZED.value,
+                        ["api_key_unknown"],
+                        request_id,
+                    ),
+                    headers={"X-Request-ID": request_id},
+                )
+            if tenant_key_record is not None:
+                key_role = api_key_service.role_for(tenant_key_record)
+                key_capabilities = api_key_service.capabilities_for(tenant_key_record)
+                principal = Principal(
+                    subject=f"api-key:{tenant_key_record.get('key_id')}",
+                    role=key_role,
+                    tenant=(
+                        str(tenant_key_record.get("tenant"))
+                        if tenant_key_record.get("tenant")
+                        else None
+                    ),
+                    workspace=tenant_key_record.get("workspace"),
+                    app=tenant_key_record.get("app"),
+                    auth_method="tenant_api_key",
+                )
+                effective_identity_enabled = True
+                request.state.api_key_id = tenant_key_record.get("key_id")
+
+        if tenant_key_record is not None and principal is not None:
+            request.state.principal = principal
+            request.state.subject = principal.subject
+            request.state.groups = []
+            role = principal.role
+            request.state.auth_method = "tenant_api_key"
+        elif current_identity.enabled and request.url.path not in _PUBLIC_PATHS:
             try:
                 principal = current_identity.authenticate(authorization, provided_key)
             except IdentityAuthError as exc:
@@ -651,6 +724,9 @@ def create_app(
             request.state.subject = principal.subject if principal else None
             request.state.groups = list(principal.groups) if principal else []
             role = principal.role if principal else access_controller.default_role
+            request.state.auth_method = (
+                principal.auth_method if principal is not None else "anonymous"
+            )
         else:
             if (
                 require_api_key
@@ -669,11 +745,15 @@ def create_app(
                     headers={"X-Request-ID": request_id},
                 )
 
-            # RBAC / persona resolution (issue #29).
             role = access_controller.resolve_role(provided_key)
+            request.state.auth_method = "api_key" if provided_key else "anonymous"
 
         request.state.role = role
-        request.state.capabilities = access_controller.capabilities(role)
+        request.state.capabilities = (
+            list(key_capabilities)
+            if key_capabilities is not None
+            else access_controller.capabilities(role)
+        )
         request.state.top_k_max = access_controller.top_k_max(role)
         request.state.allowed_models = access_controller.allowed_models(role)
 
@@ -688,7 +768,7 @@ def create_app(
                 api_key=provided_key,
                 principal_tenant=principal.tenant if principal is not None else None,
                 principal_role=role if principal is not None else None,
-                identity_enabled=current_identity.enabled,
+                identity_enabled=effective_identity_enabled,
             )
         except UnknownTenantError as exc:
             return JSONResponse(
@@ -749,10 +829,11 @@ def create_app(
         request.state.subject = principal.subject if principal else None
         request.state.workspace = principal.workspace if principal else None
         request.state.app = principal.app if principal else None
-        request.state.identity_enabled = current_identity.enabled
+        request.state.identity_enabled = effective_identity_enabled
 
         required = _path_capability(request.url.path)
-        if required is not None and not access_controller.has_capability(role, required):
+        effective_capabilities = list(getattr(request.state, "capabilities", []))
+        if required is not None and required not in effective_capabilities:
             return JSONResponse(
                 status_code=403,
                 content=_error_envelope(
@@ -1039,7 +1120,7 @@ def create_app(
         return AccessResponse(
             enabled=access_controller.enabled,
             role=info["role"],
-            capabilities=info["capabilities"],
+            capabilities=getattr(request.state, "capabilities", info["capabilities"]),
             top_k_max=info["top_k_max"],
             allowed_models=info["allowed_models"],
         tenant=(
@@ -1048,6 +1129,7 @@ def create_app(
             else None
         ),
         identity_enabled=getattr(request.state, "identity_enabled", identity_resolver.enabled),
+        auth_method=getattr(request.state, "auth_method", "anonymous"),
         subject=getattr(request.state, "subject", None),
         groups=getattr(request.state, "groups", []),
         workspace=getattr(request.state, "workspace", None),
@@ -1399,6 +1481,7 @@ def create_app(
     register_audit_routes(application, _error_envelope)
     register_approval_routes(application, _error_envelope)
     register_auth_provider_routes(application, _error_envelope)
+    register_api_key_routes(application, _error_envelope)
     register_scim_routes(application, _error_envelope)
 
     return application

@@ -429,6 +429,7 @@ class AccessResponse(BaseModel):
     allowed_models: Optional[List[str]] = None
     tenant: Optional[TenantInfo] = None
     identity_enabled: bool = False
+    auth_method: str = "anonymous"
     subject: Optional[str] = None
     groups: List[str] = []
     workspace: Optional[str] = None
@@ -506,4 +507,58 @@ class AuthProviderTestResponse(BaseModel):
     type: Optional[str] = None
     errors: List[str] = []
     tags: List[str] = []
+    request_id: Optional[str] = None
+
+
+class ApiKeyInfo(BaseModel):
+    key_id: Optional[str] = None
+    tenant: Optional[str] = None
+    org: Optional[str] = None
+    name: Optional[str] = None
+    visible_prefix: Optional[str] = None
+    roles: List[str] = []
+    capabilities: List[str] = []
+    status: Optional[str] = None
+    created_at: Optional[float] = None
+    created_by: Optional[str] = None
+    created_by_role: Optional[str] = None
+    expires_at: Optional[float] = None
+    last_used_at: Optional[float] = None
+    rotated_at: Optional[float] = None
+    rotation_count: Optional[int] = None
+    revoked_at: Optional[float] = None
+    revoked_by: Optional[str] = None
+
+
+class ApiKeyCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    roles: List[str] = []
+    capabilities: List[str] = []
+    org: Optional[str] = None
+    workspace: Optional[str] = None
+    app: Optional[str] = None
+    expires_at: Optional[float] = None
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ApiKeyRotateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    roles: Optional[List[str]] = None
+    capabilities: Optional[List[str]] = None
+    expires_at: Optional[float] = None
+
+
+class TenantApiKeysResponse(BaseModel):
+    enabled: bool = False
+    tenant_id: str
+    keys: List[ApiKeyInfo] = []
+    request_id: Optional[str] = None
+
+
+class ApiKeyMutationResponse(BaseModel):
+    key: ApiKeyInfo
+    api_key: Optional[str] = None
     request_id: Optional[str] = None

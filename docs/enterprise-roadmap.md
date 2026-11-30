@@ -126,6 +126,8 @@ Issues are tracked in GitHub; see [capability-status.md](capability-status.md) f
   SCIM for provisioning; map IdP groups → RBAC roles; service accounts + scoped API keys.
   *Landed (#49):* `config/identity.yaml` + `JwtVerifier`/`IdentityResolver`, group→role
   mapping, SCIM 2.0 users/groups feeding roles, service-account keys; SAML via OIDC bridge.
+  *Landed (#299/#300):* multi-provider `config/auth_providers.yaml` registry plus
+  opt-in per-tenant API keys with HMAC digests, rotation/revocation and tenant binding.
 - **A3. Attribution pipeline** — propagate `tenant/app/user/cost-center` via request context
   into every trace, audit event, and metric from call one (the InfoQ "team dimension" rule).
   *Landed (#50):* `config/attribution.yaml` + `AttributionContext` (sanitised, bounded
