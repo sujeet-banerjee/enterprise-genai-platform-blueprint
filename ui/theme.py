@@ -484,6 +484,17 @@ def styles(
 .genai-alert-success {{ border-left-color: var(--genai-success); }}
 .genai-alert-info {{ border-left-color: var(--genai-accent); }}
 .genai-alert-title {{ font-weight: 700; margin-bottom: 0.25rem; }}
+.genai-alert-level {{
+  display: inline-block;
+  margin: 0 0 0.25rem 0.5rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--genai-bg);
+  color: var(--genai-muted);
+  font-size: var(--genai-font-caption);
+  font-weight: 600;
+  text-transform: uppercase;
+}}
 .genai-alert-message {{ margin-bottom: 0.4rem; }}
 .genai-alert-meta {{ display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.4rem; }}
 .genai-alert-code, .genai-alert-request code {{
