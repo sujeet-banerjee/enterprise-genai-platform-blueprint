@@ -510,6 +510,10 @@ This is what makes the "add a component, change config, done" workflow possible.
 | `identity.tenant_claim` | `TenantResolver` | Tenant fallback when no `X-Tenant-ID` header |
 | `identity.cost_center_claim` | `IdentityResolver` | Claim carrying the caller's cost center for attribution (roadmap #50) |
 | `identity.scim.tokens` | SCIM middleware | Dedicated provisioning bearer tokens (env-referenced) |
+| `auth_providers.enabled` / `default_provider` | composition root → `AuthProviderRegistry` | Multi-provider identity registry (issue #299; default off ⇒ legacy `identity.yaml`) |
+| `auth_providers.presets` / `providers.<id>` | `AuthProviderRegistry` | Built-in/custom preset merge, tenant scope and deterministic `priority` selection |
+| `auth_providers.providers.<id>.claims` / `group_role_map` | `IdentityResolver` | Nested claim paths (`real_access.roles`) mapped to RBAC roles and attribution dimensions |
+| `auth_providers.providers.<id>.secret` / `.scim.tokens` | `JwtVerifier` / `RepositoryScimDirectory` | Env-only references; literal secrets rejected, aliases persisted, display redacted |
 | `attribution.enabled` | composition root -> `AttributionSettings` | Per-user / cost-center attribution in telemetry (roadmap #50; default off -> privacy-preserving `default`) |
 | `attribution.include_user` / `include_cost_center` | `AttributionSettings` | Independently gate the personal dimensions even when enabled |
 | `attribution.default_dimension` | `AttributionSettings` | Placeholder for an absent dimension (default `default`) |
@@ -552,6 +556,18 @@ effect on the next request (deactivated users are rejected). Direct SAML SP is
 intentionally unsupported - terminate SAML at an OIDC bridge. Tokens are never
 logged; the redactor scrubs `authorization`/`bearer` values and the effective
 config view strips identity secrets.
+
+**Identity provider registry (issue #299).** `config/auth_providers.yaml` adds a
+config-driven registry beside `config/identity.yaml`. Each provider declares a
+type (`oidc`, `scim`, `saml_bridge`), optional preset, tenant scope, priority and
+claim mapping; selection is deterministic by priority then provider id. The API
+middleware caches one `IdentityResolver` per resolved provider and denies
+requests when no provider matches (API keys are not an implicit fallback).
+Direct `type: saml` is rejected; SAML must terminate at an OIDC bridge.
+`GET/PATCH/DELETE /v1/admin/auth-providers*` manage definitions behind the
+`rebuild`/`admin` capability, and validation can be exercised with
+`POST /v1/admin/auth-providers/{provider_id}:test`. Secrets are stored as env
+aliases in the typed repository, never in plaintext or in API responses.
 
 **Request attribution (roadmap #50).** `config/attribution.yaml` drives
 `core/services/attribution.py`. The API middleware resolves one

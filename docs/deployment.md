@@ -45,14 +45,19 @@ aggregate at the edge where global behaviour is required.
 | `HF_HOME` | Hugging Face libraries | Weight cache location (mount it) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTel SDK | Collector target when `observability.otel.endpoint` is empty (the shipped default); setting `otel.endpoint` explicitly wins |
 | `GENAI_API_KEY` | — (not read directly) | Convenience name: reference it from config as `api_key: env:GENAI_API_KEY` (API key) or in `config/access_control.yaml` `api_keys` |
-| `JWT_SECRET` | `core/config/secrets.py` | Example name for `identity.secret: env:JWT_SECRET` (HS256 local/testing only; production uses `jwks_uri`) |
-| `SCIM_BEARER_TOKEN` | `core/config/secrets.py` | Example name for `identity.scim.tokens` (IdP provisioning token; never logged) |
+| `JWT_SECRET` | `core/config/secrets.py` | Example name for `identity.secret` or `auth_providers.providers.<id>.secret: env:JWT_SECRET` (HS256 local/testing only; production uses `jwks_uri`) |
+| `SCIM_BEARER_TOKEN` | `core/config/secrets.py` | Example name for `identity.scim.tokens` / `auth_providers.providers.<id>.scim.tokens` (IdP provisioning token; never logged) |
 
 Use `${VAR}` (braces, substituted by the loader, also inside larger strings) or `env:VAR` (scheme,
 whole value). A missing variable raises `SecretResolutionError` at load time — deployments fail fast
-instead of running half-configured.
+instead of running half-configured. For multi-IdP deployments,
+`config/auth_providers.yaml` stores only these references; admin CRUD responses
+show `[REDACTED]` for all secret fields and reject literal keys/tokens with a
+`400 invalid_request`. Persisted provider snapshots keep env aliases so no secret
+value reaches a backing store.
 
-> There is **no** `GENAI_OBSERVABILITY` switch. `/metrics` availability is determined by whether
+> There is **no** `GENAI_OBSERVABILITY` switch.
+ `/metrics` availability is determined by whether
 > `prometheus-client` is installed (build the image with `INSTALL_EXTRAS=".[observability]"`);
 > tracing is enabled in `config/observability.yaml`.
 

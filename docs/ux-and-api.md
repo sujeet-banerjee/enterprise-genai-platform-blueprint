@@ -55,7 +55,7 @@ non-trivial consumer and living proof that the contract is sufficient.
 
 ## 4. Current state (shipped)
 
-- **HTTP surface** — 45 application routes (see §5) plus the generated `/docs`,
+- **HTTP surface** — 48 application routes (see §5) plus the generated `/docs`,
   `/redoc` and `/openapi.json`, all with typed response models where the payload is
   structured (`app/schemas.py`). Cross-cutting: `/v1` prefix, error
   envelope, `X-Request-ID` echo, optional config-driven API-key stub
@@ -111,14 +111,16 @@ non-trivial consumer and living proof that the contract is sufficient.
   `postgres` (#56), plus an optional typed repository layer (#297) with versioned
   envelopes, tenant/owner predicates, TTL and bounded pagination. `/ready` reports
   repository health; the shipped settings preserve in-memory behaviour.
-- **Tenancy & admin** — `config/tenants.yaml` and `config/identity.yaml` resolve the
-  tenant/workspace/app and IdP identity; `GET /v1/admin/tenants`,
-  `POST /v1/admin/tenants/{tenant_id}` and `GET /v1/admin/users` expose the
-  capability-gated read/update surface used by the console **Admin** screen (#57).
+- **Tenancy & admin** — `config/tenants.yaml`, `config/identity.yaml` and the
+  `config/auth_providers.yaml` registry (#299) resolve the tenant/workspace/app and
+  IdP identity across multiple OIDC/SCIM/SAML-bridge providers; `GET
+  /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}` and `GET /v1/admin/users`
+  expose the capability-gated read/update surface used by the console **Admin** screen
+  (#57), while `/v1/admin/auth-providers*` manages provider config with env-only secrets.
 - **Guardrails** — input/output chains built from `config/guardrails.yaml`
   (`injection`, `pii`, `deny_list`, `schema_validator`, plus profiles); blocks return
   **403** with the failure taxonomy, decisions appear in results/traces/metrics/audit.
-- **Config & secrets** — 15 YAML files with strict Pydantic schemas, `${VAR}` /
+- **Config & secrets** — 23 YAML files with strict Pydantic schemas, `${VAR}` /
   `env:` secret resolution at load time, and fail-fast startup validation; the same
   checks run in CI via `python -m app.config_validate`.
 - **Implementations behind the contract** — registries/factories for models,
@@ -159,6 +161,9 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 | 10f | `POST /v1/admin/tenants/{tenant_id}` | Admin | apply a tenant policy update (budget cap etc.); returns the updated tenant list (#57) |
 | 10g | `GET /v1/admin/users` | Admin | identity/SCIM directory users; empty when identity is disabled (#57) |
 | 10h | `GET /v1/approvals`, `GET /v1/approvals/{request_id}`, `POST /v1/approvals/{request_id}/decision` | Governance / HITL | config-driven HITL approval workflow (off by default): paginated list (`page`/`page_size`, bounded by `api.approvals_page_size_max`) with server-side filters (`status`, `action`, `policy`, `requester`, `tenant`, created/updated ranges), deterministic `sort_by`/`order`, tenant scoping; get requests, submit approve/reject decisions; emits `policy/approval_decision` audit events (#123, #175) |
+| 10i | `GET /v1/admin/auth-providers`, `POST /v1/admin/auth-providers` | Admin | list or upsert OIDC/SCIM/SAML-bridge providers from `config/auth_providers.yaml`; capability-gated (`rebuild`/`admin`); env-only secrets, never echoed (#299) |
+| 10j | `GET /v1/admin/auth-providers/{provider_id}`, `PATCH /v1/admin/auth-providers/{provider_id}`, `DELETE /v1/admin/auth-providers/{provider_id}` | Admin | inspect, patch or delete a provider definition; 404 for unknown ids, 400 for literal secrets or unsupported providers (#299) |
+| 10k | `POST /v1/admin/auth-providers/{provider_id}:test` | Admin | validate issuer/audience/jwks/secret and claim requirements before adoption; direct SAML reports a bridge-required error instead of failing startup (#299) |
 | 11 | `POST /v1/evaluate` | Evaluation | active or named evaluator; auto-retrieval; ground truth only when supported |
 | 11a | `GET /v1/eval/trends` | Evaluation | metric trend series/summaries over recent eval points (tenant-scoped) |
 | 11b | `GET /v1/eval/alerts` | Evaluation | regression alerts derived from `eval_datasets.regression` thresholds (firing/warning/critical) |
@@ -208,7 +213,7 @@ The repeatable demo/capture script is [`docs/showcase/demo-walkthrough.md`](show
 | **Approvals** | HITL queue (default `pending`) with action/policy/requester/tenant/age filters, search, sorting, pagination and configurable SLA warning/critical thresholds; sequential bulk approve/reject with explicit confirmation and partial-failure reporting; safe metadata-only JSON/CSV export; request detail with redacted context/policy, correlation/evidence ids, audited decisions; requires `approve` capability | `/v1/approvals`, `/v1/approvals/{request_id}`, `/v1/approvals/{request_id}/decision`, `/v1/access` |
 | **Audit** | filter by `limit`/`event_type`/request id; inspect redacted events; export metadata-only CSV/JSON | `/v1/audit` |
 | **Access / RBAC** | roles, capabilities, request caps, allowed models | `/v1/access` |
-| **Admin** | tenant scope indicator, confirmation prompts for sensitive updates, tenant policy view/update + identity directory users, audit export; requires `admin`/`rebuild` capability | `/v1/admin/tenants`, `/v1/admin/tenants/{tenant_id}`, `/v1/admin/users`, `/v1/access`, `/v1/audit` |
+| **Admin** | tenant scope indicator, confirmation prompts for sensitive updates, tenant policy view/update + identity directory users, auth-provider registry CRUD/test, audit export; requires `admin`/`rebuild` capability | `/v1/admin/tenants`, `/v1/admin/tenants/{tenant_id}`, `/v1/admin/users`, `/v1/admin/auth-providers`, `/v1/admin/auth-providers/{provider_id}`, `/v1/admin/auth-providers/{provider_id}:test`, `/v1/access`, `/v1/audit` |
 | **Feedback** | structured review queue with privacy/redaction banner, annotation KPIs, reason breakdown bars, status/reason badges, ranked review table, redacted selected-request card, consistent JSON/CSV exports, one-action promote to dataset and evidence-pack handoff; notes stay out of share links | /v1/traces/{request_id}, /v1/audit (evidence) |
 | **Traces** | wireframe 244 request lookup with #311-safe empty state; structured request summary (identity/scope/KPIs/OTel/failure badges), timeline/waterfall with span caption, compact A/B/Delta compare first with full diff behind expander, curated guardrail/resilience cards, drill-down raw payload behind `Raw (redacted)`, cross-links to audit/metrics/governance/feedback for the same request, redacted JSON/Markdown evidence pack | `/v1/traces/{request_id}`, `/v1/audit`, `/v1/metrics`, `/v1/governance/status` |
 | **Settings (read-only)** | grouped, redacted effective-config cards (models/retrieval/reranking/evaluation/guardrails/observability/cache) with KPI summary, runtime provider summaries, a `Design system (component library)` preview, and raw payload behind `Raw (redacted)` | `/v1/config`, `/v1/models`, `/v1/embedding-models`, `/v1/retrievers`, `/v1/rerankers`, `/v1/evaluators`, `/v1/guardrails` |

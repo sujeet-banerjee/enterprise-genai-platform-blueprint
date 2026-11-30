@@ -2,14 +2,16 @@ import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Dict, Optional
 
+import yaml
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.approval_api import register_approval_routes
 from app.audit_api import register_audit_routes
+from app.auth_provider_api import register_auth_provider_routes
 from app.bootstrap import (
     assemble_components,
     generation_config_from_model,
@@ -50,10 +52,15 @@ from core.services.attribution import (
     set_attribution,
 )
 from core.services.audit_log import AuditLogger
+from core.services.auth_providers import (
+    AuthProviderRegistry,
+    RepositoryScimDirectory,
+)
 from core.services.failure_classifier import FailureType
 from core.services.identity import (
     IdentityAuthError,
     IdentityResolver,
+    JwtVerifier,
     ScimDirectory,
 )
 from core.services.operation_jobs import OperationJobsService
@@ -99,6 +106,7 @@ GUARDRAILS_CONFIG_PATH = CONFIG_DIR / "guardrails.yaml"
 PERSISTENCE_CONFIG_PATH = CONFIG_DIR / "persistence.yaml"
 TENANTS_CONFIG_PATH = CONFIG_DIR / "tenants.yaml"
 IDENTITY_CONFIG_PATH = CONFIG_DIR / "identity.yaml"
+AUTH_PROVIDERS_CONFIG_PATH = CONFIG_DIR / "auth_providers.yaml"
 ATTRIBUTION_CONFIG_PATH = CONFIG_DIR / "attribution.yaml"
 ACL_CONFIG_PATH = CONFIG_DIR / "acl.yaml"
 
@@ -114,6 +122,20 @@ def _load_config(config_path: Optional[Path], *, validate: bool = True) -> dict:
     compatibility with existing importers).
     """
     return load_config(config_path, validate=validate)
+
+
+def _load_auth_provider_config(config_path: Optional[Path]) -> dict:
+    """Load auth provider config without resolving secret references.
+
+    The registry persists only environment references; resolved values stay in
+    memory inside the built JWT verifier and are never written back to stores.
+    """
+    validate_startup_configs(config_path)
+    if config_path is None or not config_path.exists():
+        return {}
+    with open(config_path, "r") as handle:
+        loaded = yaml.safe_load(handle) or {}
+    return loaded if isinstance(loaded, dict) else {}
 
 
 def _validate_startup_configs(*paths: Optional[Path]) -> None:
@@ -252,6 +274,7 @@ def create_app(
     guardrails_config_path: Path = GUARDRAILS_CONFIG_PATH,
     tenants_config_path: Path = TENANTS_CONFIG_PATH,
     identity_config_path: Path = IDENTITY_CONFIG_PATH,
+    auth_providers_config_path: Path = AUTH_PROVIDERS_CONFIG_PATH,
     attribution_config_path: Path = ATTRIBUTION_CONFIG_PATH,
     acl_config_path: Path = ACL_CONFIG_PATH,
     persistence_config_path: Path = PERSISTENCE_CONFIG_PATH,
@@ -280,10 +303,28 @@ def create_app(
     tenant_resolver = TenantResolver.from_config(_load_config(tenants_config_path) or {})
     # Identity (issue #49): OIDC bearer tokens + SCIM, off by default.
     scim_directory = ScimDirectory()
+    auth_providers_config = _load_auth_provider_config(auth_providers_config_path) or {}
+    auth_provider_registry = AuthProviderRegistry(auth_providers_config)
+    selected_provider = auth_provider_registry.resolve()
+    if auth_provider_registry.enabled and selected_provider is not None:
+        identity_config = auth_provider_registry.build_identity_config(
+            selected_provider["id"]
+        )
+    else:
+        identity_config = _load_config(identity_config_path) or {}
     identity_resolver = IdentityResolver.from_config(
-        _load_config(identity_config_path) or {},
+        identity_config,
         access=access_controller,
         directory=scim_directory,
+    )
+    identity_resolver_cache: Dict[str, IdentityResolver] = {}
+    deny_resolver = IdentityResolver(
+        enabled=True,
+        verifier=JwtVerifier(secret=uuid.uuid4().hex),
+        access=access_controller,
+        allow_api_keys=False,
+        allow_anonymous=False,
+        default_role="viewer",
     )
     # Attribution (issue #50): dimensions always present; per-user/cost-center
     # dimensions are opt-in via config/attribution.yaml.
@@ -318,6 +359,7 @@ def create_app(
             guardrails_config_path=guardrails_config_path,
             tenants_config_path=tenants_config_path,
             identity_config_path=identity_config_path,
+            auth_providers_config_path=auth_providers_config_path,
             attribution_config_path=attribution_config_path,
             acl_config_path=acl_config_path,
         )
@@ -366,6 +408,19 @@ def create_app(
             )
         except Exception:
             application.state.repositories = None
+        repositories = getattr(application.state, "repositories", None)
+        if repositories is not None:
+            auth_provider_registry.repository = repositories.auth_providers
+            auth_provider_registry._load_persisted()
+            if auth_provider_registry.enabled:
+                persistent_directory = RepositoryScimDirectory(
+                    repositories.identity_users,
+                    repositories.identity_groups,
+                    repositories.auth_providers,
+                )
+                identity_resolver.directory = persistent_directory
+                for cached in identity_resolver_cache.values():
+                    cached.directory = persistent_directory
         from app.eval_trends import EvalTrendStore
         application.state.eval_trends = EvalTrendStore(
             max_entries=int(api_config.get("eval_trend_max_entries", 2000)),
@@ -428,6 +483,7 @@ def create_app(
                 "resilience_config_path": resilience_config_path,
                 "guardrails_config_path": guardrails_config_path,
                 "acl_config_path": acl_config_path,
+                "auth_providers_config_path": auth_providers_config_path,
             },
             allow_rebuild=allow_rebuild,
         )
@@ -461,6 +517,8 @@ def create_app(
     )
     application.state.tenants = tenant_resolver
     application.state.identity = identity_resolver
+    application.state.identity_config = identity_config
+    application.state.auth_providers = auth_provider_registry
     application.state.access = access_controller
     application.state.approvals_page_size_max = approvals_page_size_max
     application.state.rate_limit = rate_limit_settings
@@ -484,6 +542,8 @@ def create_app(
         if path == "/v1/operations" or path.startswith("/v1/operations/"):
             return "query"
         if path == "/v1/pipeline:rebuild":
+            return "rebuild"
+        if path.startswith("/v1/admin/auth-providers"):
             return "rebuild"
         if path == "/v1/approvals" or path.startswith("/v1/approvals/"):
             return "approve"
@@ -518,11 +578,35 @@ def create_app(
 
         provided_key = request.headers.get("X-API-Key")
         authorization = request.headers.get("Authorization")
+        tenant_header = request.headers.get("X-Tenant-ID")
+
+        def active_identity_resolver() -> IdentityResolver:
+            if not auth_provider_registry.enabled:
+                return identity_resolver
+            provider = auth_provider_registry.resolve(tenant=tenant_header)
+            if provider is None:
+                return deny_resolver
+            provider_id = str(provider.get("id") or "")
+            cached = identity_resolver_cache.get(provider_id)
+            if cached is not None:
+                return cached
+            resolver = auth_provider_registry.build_identity_resolver(
+                provider_id,
+                tenant=tenant_header,
+                access=access_controller,
+                directory=identity_resolver.directory,
+            )
+            if resolver is None:
+                return deny_resolver
+            identity_resolver_cache[provider_id] = resolver
+            return resolver
+
+        current_identity = active_identity_resolver()
 
         # SCIM provisioning (issue #49) uses a dedicated bearer token instead of
         # end-user identity. It is never public: disabled -> 404, bad token -> 401.
         if request.url.path.startswith(_SCIM_PREFIX):
-            if not identity_resolver.scim_enabled:
+            if not current_identity.scim_enabled:
                 return JSONResponse(
                     status_code=404,
                     content=_error_envelope(
@@ -533,7 +617,7 @@ def create_app(
                     ),
                     headers={"X-Request-ID": request_id},
                 )
-            if not identity_resolver.scim_authorized(authorization):
+            if not current_identity.scim_authorized(authorization):
                 return JSONResponse(
                     status_code=401,
                     content=_error_envelope(
@@ -549,9 +633,9 @@ def create_app(
             return response
 
         principal = None
-        if identity_resolver.enabled and request.url.path not in _PUBLIC_PATHS:
+        if current_identity.enabled and request.url.path not in _PUBLIC_PATHS:
             try:
-                principal = identity_resolver.authenticate(authorization, provided_key)
+                principal = current_identity.authenticate(authorization, provided_key)
             except IdentityAuthError as exc:
                 return JSONResponse(
                     status_code=401,
@@ -598,14 +682,13 @@ def create_app(
         # contradicting X-Tenant-ID is rejected unless the role or key is
         # explicitly allowlisted by tenants.header_override. Identity-disabled
         # deployments keep the legacy trusted-gateway ordering.
-        tenant_header = request.headers.get("X-Tenant-ID")
         try:
             tenant = tenant_resolver.resolve(
                 tenant_header=tenant_header,
                 api_key=provided_key,
                 principal_tenant=principal.tenant if principal is not None else None,
                 principal_role=role if principal is not None else None,
-                identity_enabled=identity_resolver.enabled,
+                identity_enabled=current_identity.enabled,
             )
         except UnknownTenantError as exc:
             return JSONResponse(
@@ -648,8 +731,14 @@ def create_app(
         tenancy_on = bool(getattr(tenant_resolver, "enabled", False))
         attribution = attribution_settings.build(
             tenant=tenant.id if tenancy_on else None,
-            workspace=tenant.workspace if tenancy_on else None,
-            app=tenant.app if tenancy_on else None,
+            workspace=(
+                (tenant.workspace if tenancy_on else None)
+                or (principal.workspace if principal is not None else None)
+            ),
+            app=(
+                (tenant.app if tenancy_on else None)
+                or (principal.app if principal is not None else None)
+            ),
             user=principal.subject if principal is not None else None,
             cost_center=(
                 (tenant.cost_center if tenancy_on else None)
@@ -658,6 +747,9 @@ def create_app(
         )
         request.state.attribution = attribution
         request.state.subject = principal.subject if principal else None
+        request.state.workspace = principal.workspace if principal else None
+        request.state.app = principal.app if principal else None
+        request.state.identity_enabled = current_identity.enabled
 
         required = _path_capability(request.url.path)
         if required is not None and not access_controller.has_capability(role, required):
@@ -955,9 +1047,11 @@ def create_app(
             if tenant is not None
             else None
         ),
-        identity_enabled=identity_resolver.enabled,
+        identity_enabled=getattr(request.state, "identity_enabled", identity_resolver.enabled),
         subject=getattr(request.state, "subject", None),
         groups=getattr(request.state, "groups", []),
+        workspace=getattr(request.state, "workspace", None),
+        app=getattr(request.state, "app", None),
         request_id=getattr(request.state, "request_id", None),
     )
 
@@ -1304,6 +1398,7 @@ def create_app(
     register_ops_routes(application, _error_envelope)
     register_audit_routes(application, _error_envelope)
     register_approval_routes(application, _error_envelope)
+    register_auth_provider_routes(application, _error_envelope)
     register_scim_routes(application, _error_envelope)
 
     return application
