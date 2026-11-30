@@ -26,10 +26,41 @@ EDGE_LABELS = {"input": "Input", "output": "Output"}
 EDGE_ORDER = ("input", "output")
 DECISION_ORDER = ("allow", "redact", "block")
 
+WIREFRAME_MOCKUP_LABEL = "Illustrative mock-up"
+WIREFRAME_CHAIN_SECTION = "Resolved chains"
+WIREFRAME_CHAIN_CAPTION = (
+    "Ordered left to right; secrets redacted from option summaries."
+)
+WIREFRAME_CHAIN_FOOTNOTE = (
+    "Input → output preview; explicit lists override profile chains per edge."
+)
+WIREFRAME_HIT_RATE_SECTION = "Hit rate (this process)"
+WIREFRAME_HIT_RATE_LEGEND = (
+    "Legend: Allow (green)   Redact (amber)   Block (red)   cache hits excluded"
+)
+WIREFRAME_DECISIONS_SECTION = "Decision history"
+WIREFRAME_DECISIONS_FOOTNOTE = (
+    "Pure helpers in ui/guardrails.py; each raw record stays behind a per-row "
+    "disclosure and is redacted before display."
+)
+WIREFRAME_EMPTY_STATE = (
+    "Decision history is unavailable. Per-request decisions remain empty until "
+    "backend #313 lands."
+)
+
 __all__ = [
     "DECISION_ORDER",
     "EDGE_LABELS",
     "EDGE_ORDER",
+    "WIREFRAME_CHAIN_CAPTION",
+    "WIREFRAME_CHAIN_FOOTNOTE",
+    "WIREFRAME_CHAIN_SECTION",
+    "WIREFRAME_DECISIONS_FOOTNOTE",
+    "WIREFRAME_DECISIONS_SECTION",
+    "WIREFRAME_EMPTY_STATE",
+    "WIREFRAME_HIT_RATE_LEGEND",
+    "WIREFRAME_HIT_RATE_SECTION",
+    "WIREFRAME_MOCKUP_LABEL",
     "chain_cards",
     "chain_cards_markdown",
     "decision_badge",
@@ -39,6 +70,10 @@ __all__ = [
     "hit_rate_markdown",
     "hit_rate_rows",
     "hit_rate_summary",
+    "wireframe_empty_state_markdown",
+    "wireframe_guardrail_view_models",
+    "wireframe_hit_rate_markdown",
+    "wireframe_hit_rate_rows",
 ]
 
 
@@ -278,3 +313,56 @@ def guardrail_view_models(
         "decisions": decision_rows(decisions or []),
         "errors": errors,
     }
+
+
+def wireframe_hit_rate_rows(metrics: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    rows = hit_rate_rows(metrics)
+    for row in rows:
+        total = max(int(_number(row.get("total")) or 0), 0)
+        row["display"] = f"{total} decision" if total == 1 else f"{total} decisions"
+    return rows
+
+
+def wireframe_hit_rate_markdown(rows: Sequence[Mapping[str, Any]]) -> str:
+    if not rows:
+        return '<div class="genai-muted">No guardrail decisions recorded in this window.</div>'
+    parts = ['<div class="genai-guardrail-chart">']
+    for row in rows:
+        segments: List[str] = []
+        for segment in row.get("segments") or []:
+            decision = _text(segment.get("decision"))
+            count = max(int(_number(segment.get("count")) or 0), 0)
+            width = max(0.0, min(100.0, _number(segment.get("width")) or 0.0))
+            segments.append(
+                f'<span class="genai-guardrail-segment genai-guardrail-{escape(decision)}" '
+                f'style="width:{width:.2f}%" title="{escape(decision)}: {count}"></span>'
+            )
+        total = max(int(_number(row.get("total")) or 0), 0)
+        display = escape(_text(row.get("display")) or f"{total} decisions")
+        parts.append(
+            '<div class="genai-guardrail-row">'
+            f'<span class="genai-guardrail-label">{escape(_text(row.get("label")) or "-")}</span>'
+            '<span class="genai-guardrail-track">' + "".join(segments) + "</span>"
+            f'<span class="genai-guardrail-value">{display}</span>'
+            "</div>"
+        )
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def wireframe_empty_state_markdown() -> str:
+    return f'<div class="genai-muted">{escape(WIREFRAME_EMPTY_STATE)}</div>'
+
+
+def wireframe_guardrail_view_models(
+    introspection: Mapping[str, Any],
+    metrics: Optional[Mapping[str, Any]] = None,
+    decisions: Optional[Sequence[Any]] = None,
+) -> Dict[str, Any]:
+    views = guardrail_view_models(introspection, metrics, decisions)
+    views["hit_rate_rows"] = wireframe_hit_rate_rows(metrics or {})
+    views["decisions_empty"] = not bool(decisions or [])
+    views["empty"] = not (
+        bool(_mapping(introspection)) or bool(_mapping(metrics)) or bool(decisions or [])
+    )
+    return views
