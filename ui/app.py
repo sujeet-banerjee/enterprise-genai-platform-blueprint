@@ -32,8 +32,37 @@ from ui.access_view import access_view_models
 from ui.admin import confirm_action, scope_indicator
 from ui.admin_view import admin_view_models
 from ui.approval_view import (
+    WIREFRAME_CONFIRM_SECTION as APPROVAL_WIREFRAME_CONFIRM_SECTION,
+)
+from ui.approval_view import (
+    WIREFRAME_DECISIONS_SECTION as APPROVAL_WIREFRAME_DECISIONS_SECTION,
+)
+from ui.approval_view import (
+    WIREFRAME_EVIDENCE_CAPTION as APPROVAL_WIREFRAME_EVIDENCE_CAPTION,
+)
+from ui.approval_view import (
+    WIREFRAME_EVIDENCE_SECTION as APPROVAL_WIREFRAME_EVIDENCE_SECTION,
+)
+from ui.approval_view import (
+    WIREFRAME_MOCKUP_LABEL as APPROVAL_WIREFRAME_MOCKUP_LABEL,
+)
+from ui.approval_view import (
+    WIREFRAME_PANELS_SECTION as APPROVAL_WIREFRAME_PANELS_SECTION,
+)
+from ui.approval_view import (
+    WIREFRAME_RAW_LABEL as APPROVAL_WIREFRAME_RAW_LABEL,
+)
+from ui.approval_view import (
+    WIREFRAME_SUMMARY_SECTION as APPROVAL_WIREFRAME_SUMMARY_SECTION,
+)
+from ui.approval_view import (
     approval_detail_view,
     decision_confirmation_markdown,
+    wireframe_approval_view_models,
+    wireframe_confirmation_markdown,
+)
+from ui.approval_view import (
+    wireframe_empty_state_markdown as wireframe_approval_empty_state_markdown,
 )
 from ui.approvals import (
     AGE_FILTER_OPTIONS,
@@ -3049,6 +3078,7 @@ def screen_guardrails() -> None:
 
 def screen_approvals() -> None:
     st.subheader("Approvals (HITL)")
+    st.caption(APPROVAL_WIREFRAME_MOCKUP_LABEL)
     api = client()
 
     access = api.access()
@@ -3427,12 +3457,22 @@ def screen_approvals() -> None:
                 warning_hours=warning_hours,
                 critical_hours=critical_hours,
             )
+            wireframe_view = wireframe_approval_view_models(
+                record,
+                now=now,
+                warning_hours=warning_hours,
+                critical_hours=critical_hours,
+            )
             st.subheader("Request detail")
-            st.markdown(detail_view["summary"], unsafe_allow_html=True)
+            st.caption(APPROVAL_WIREFRAME_SUMMARY_SECTION)
+            st.markdown(wireframe_view["summary"], unsafe_allow_html=True)
 
             evidence = evidence_links(record)
-            st.subheader("Evidence / correlation ids")
-            st.markdown(detail_view["evidence"], unsafe_allow_html=True)
+            st.caption(APPROVAL_WIREFRAME_PANELS_SECTION)
+            st.markdown(wireframe_view["panels"], unsafe_allow_html=True)
+            st.caption(APPROVAL_WIREFRAME_EVIDENCE_SECTION)
+            st.markdown(wireframe_view["evidence"], unsafe_allow_html=True)
+            st.caption(APPROVAL_WIREFRAME_EVIDENCE_CAPTION)
             trace_values = [
                 item["value"]
                 for item in evidence
@@ -3450,22 +3490,32 @@ def screen_approvals() -> None:
                     language=None,
                 )
 
-            st.markdown(detail_view["context"], unsafe_allow_html=True)
-            st.markdown(detail_view["policy"], unsafe_allow_html=True)
             st.subheader("Decision history")
-            st.markdown(detail_view["decisions"], unsafe_allow_html=True)
+            st.caption(APPROVAL_WIREFRAME_DECISIONS_SECTION)
+            st.markdown(wireframe_view["decisions"], unsafe_allow_html=True)
+            st.caption(APPROVAL_WIREFRAME_RAW_LABEL)
             with st.expander(DETAIL_EXPANDER_LABEL):
                 st.json(detail_view["raw"])
 
             if can_decide(record) and data.get("enabled"):
                 st.subheader("Decision")
+                st.caption(APPROVAL_WIREFRAME_CONFIRM_SECTION)
                 reviewer = st.text_input("Decided by", key="approval_decided_by")
                 note = st.text_area("Note (optional)", key="approval_note")
                 decision = st.radio(
                     "Decision", ("approved", "rejected"), horizontal=True, key="approval_decision"
                 )
+                confirmation_markdown = decision_confirmation_markdown(
+                    record, decision, reviewer, note
+                )
                 st.markdown(
-                    decision_confirmation_markdown(record, decision, reviewer, note),
+                    wireframe_confirmation_markdown(
+                        record,
+                        decision,
+                        reviewer,
+                        note,
+                        confirmation_markdown=confirmation_markdown,
+                    ),
                     unsafe_allow_html=True,
                 )
                 _render_trust_banner(
@@ -3509,6 +3559,8 @@ def screen_approvals() -> None:
                 )
                 if record.get("decision_note"):
                     st.write("**Decision note:** " + str(record.get("decision_note")))
+    else:
+        st.markdown(wireframe_approval_empty_state_markdown(), unsafe_allow_html=True)
 
     _render_saved_views("approvals")
 

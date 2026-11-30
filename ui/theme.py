@@ -798,6 +798,24 @@ def styles(
   background: var(--genai-surface);
 }}
 .genai-decision-history summary {{ cursor: pointer; color: var(--genai-accent); }}
+.genai-approval-wireframe-meta, .genai-approval-wireframe-reason {{
+  margin: 0.15rem 0;
+  color: var(--genai-muted);
+  font-size: var(--genai-font-caption);
+  overflow-wrap: anywhere;
+}}
+.genai-approval-wireframe-check {{
+  margin-top: 0.5rem;
+  color: var(--genai-muted);
+  font-size: var(--genai-font-caption);
+}}
+.genai-approval-choice-chips {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.5rem;
+}}
+.genai-approval-wireframe-empty {{ padding: 0.75rem; }}
 .genai-audit-timeline {{ overflow-x: auto; }}
 .genai-audit-table {{
   width: 100%;
@@ -1009,6 +1027,7 @@ def styles(
   .genai-admin-table {{ min-width: 42rem; }}
   .genai-evidence-chips {{ flex-direction: column; align-items: flex-start; }}
   .genai-evidence-chips .genai-chip {{ max-width: 100%; }}
+  .genai-approval-choice-chips {{ flex-direction: column; align-items: flex-start; }}
   .genai-trust-banner {{ padding: 0.5rem; }}
   .genai-progress-note {{ gap: 0.25rem; }}
   .genai-progress-track, .genai-progress-skeleton {{ flex-basis: 100%; width: 100%; }}
