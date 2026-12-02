@@ -1,7 +1,8 @@
 import time
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from threading import Lock
+from typing import Any, Callable, Dict, List, Optional
 
 import yaml
 
@@ -42,6 +43,7 @@ class RAGPipeline:
         input_guardrails: Optional[List[Any]] = None,
         output_guardrails: Optional[List[Any]] = None,
         acl: Optional[AclSettings] = None,
+        reranker_factory: Optional[Callable[[], Optional[BaseReranker]]] = None,
     ):
         self.embedder = embedder
         self.prompt_builder = prompt_builder
@@ -52,6 +54,9 @@ class RAGPipeline:
         self.token_budget_service = token_budget_service
         self.generation_config = generation_config
         self.reranker = reranker
+        self.reranker_factory = reranker_factory
+        self._forced_reranker: Optional[BaseReranker] = None
+        self._reranker_lock = Lock()
         self.raise_on_failure = raise_on_failure
         self.cost_governor = cost_governor
         self.retrieval_policy_service = retrieval_policy_service
@@ -151,6 +156,26 @@ class RAGPipeline:
             exc = ValueError("Embedding dimension mismatch with retriever index.")
             exc.failure_type = FailureType.DIMENSION_MISMATCH.value
             raise exc
+
+    def _resolve_reranker(self, override: Optional[bool]) -> Optional[BaseReranker]:
+        if override is None:
+            return self.reranker
+        if not bool(override):
+            return None
+        if self.reranker is not None:
+            return self.reranker
+        if self.reranker_factory is None:
+            return None
+        with self._reranker_lock:
+            if self._forced_reranker is None:
+                self._forced_reranker = self.reranker_factory()
+            return self._forced_reranker
+
+    @staticmethod
+    def _rerank_override_label(override: Optional[bool]) -> str:
+        if override is None:
+            return "auto"
+        return "on" if override else "off"
 
     def _extract_docs_and_scores(self, raw_results: list) -> tuple[List[Document], List[float]]:
         docs: List[Document] = []
@@ -442,6 +467,7 @@ class RAGPipeline:
         attribution: Optional[AttributionContext] = None,
         role: Optional[str] = None,
         groups: Optional[List[str]] = None,
+        rerank: Optional[bool] = None,
     ) -> dict:
         start_time = time.time()
         effective_top_k = int(top_k if top_k is not None else self.top_k)
@@ -487,6 +513,9 @@ class RAGPipeline:
             tracker.set_trace_attribute("workspace", workspace)
         if app is not None:
             tracker.set_trace_attribute("app", app)
+        rerank_override = rerank
+        rerank_override_label = self._rerank_override_label(rerank_override)
+        tracker.set_trace_attribute("rerank_override", rerank_override_label)
         for key, value in attribution.labels().items():
             tracker.set_trace_attribute(f"attribution.{key}", value)
 
@@ -500,7 +529,8 @@ class RAGPipeline:
         if cache is not None and getattr(cache, "enabled", False):
             dims = attribution.labels()
             cache_query = (
-                f"{dims['tenant']}\x00{dims['app']}\x00{dims['user']}\x00{query}"
+                f"{dims['tenant']}\x00{dims['app']}\x00{dims['user']}\x00"
+                f"rerank:{rerank_override_label}\x00{query}"
             )
             # ACL-scoped answers must never be served to a different identity
             # (issue #51): include the effective role/groups in the key.
@@ -608,18 +638,21 @@ class RAGPipeline:
                 "retrieval", exc, tracker, query, effective_top_k, should_raise
             )
 
-        # 3. Reranking stage (optional; skipped entirely when reranking.enabled is false)
-        if self.reranker is not None:
+        # 3. Reranking stage (optional; per-request override supported, issue #310)
+        active_reranker = self._resolve_reranker(rerank_override)
+        rerank_applied = active_reranker is not None
+        tracker.set_trace_attribute("rerank_applied", rerank_applied)
+        if active_reranker is not None:
             try:
                 with tracker.measure_stage("reranking"):
                     if docs:
                         reranked: List[Any]
-                        if hasattr(self.reranker, "rerank_with_scores"):
-                            reranked = self.reranker.rerank_with_scores(
+                        if hasattr(active_reranker, "rerank_with_scores"):
+                            reranked = active_reranker.rerank_with_scores(
                                 query=query, documents=docs, top_k=effective_top_k
                             )
                         else:
-                            reranked = self.reranker.rerank(
+                            reranked = active_reranker.rerank(
                                 query=query, documents=docs, top_k=effective_top_k
                             )
                         docs, final_scores = self._extract_docs_and_scores(reranked)
@@ -806,10 +839,12 @@ class RAGPipeline:
             "expanded_queries": queries_used,
             "initial_retrieved_documents": initial_docs_summary,
             "initial_retrieval_scores": initial_scores,
-            "reranker": getattr(self.reranker, "reranker_name", self.reranker.__class__.__name__)
-            if self.reranker
+            "reranker": getattr(active_reranker, "reranker_name", active_reranker.__class__.__name__)
+            if active_reranker
             else "none",
-            "reranking_enabled": self.reranker is not None,
+            "reranking_enabled": rerank_applied,
+            "rerank_override": rerank_override_label,
+            "rerank_applied": rerank_applied,
             "final_document_ordering": final_ordering_summary,
             "retrieved_documents": final_ordering_summary,
             "retrieval_scores": final_scores,
@@ -864,6 +899,8 @@ class RAGPipeline:
             "failure_tags": list(tracker.failure_tags),
             "observability": self.last_observability,
             "cache_hit": False,
+            "rerank_applied": rerank_applied,
+            "flagged": False,
             "guardrail_decisions": input_guardrail_decisions + output_guardrail_decisions,
             "attribution": attribution.dimensions(),
             "access_control": {
@@ -899,6 +936,7 @@ class RAGPipeline:
         attribution: Optional[AttributionContext] = None,
         role: Optional[str] = None,
         groups: Optional[List[str]] = None,
+        rerank: Optional[bool] = None,
     ) -> List[dict]:
         """
         Run several queries, reusing ``run`` per query (issue #27).
@@ -939,6 +977,7 @@ class RAGPipeline:
                 attribution=attribution,
                 role=role,
                 groups=groups,
+                rerank=rerank,
             )
 
         workers = int(max_workers or 1)

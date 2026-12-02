@@ -70,6 +70,9 @@ non-trivial consumer and living proof that the contract is sufficient.
 - **Query** — `POST /v1/query` (+ legacy `/query`) and `POST /v1/query:batch`
   (sequential or bounded parallel; per-item envelopes with their own `request_id`,
   cost and latency; one query failing never aborts the batch; `api.max_batch_size`).
+  Requests may set `rerank` (`true`/`false`/omitted auto honors `reranking.enabled`)
+  and `flag_run` (`true` persists metadata-only evidence keyed by tenant/owner/request_id;
+  no raw query/docs/tokens are stored). Responses include `rerank_applied` and `flagged`.
 - **Async operations (issue #279)** — `POST /v1/operations/query` returns an
   immediate operation id/request_id and executes in a bounded background worker;
   `GET /v1/operations/{op_id}` polls coarse status/progress; `GET /v1/operations`
@@ -142,8 +145,8 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 
 | # | Method & path | Group | Notes |
 |---|---|---|---|
-| 1 | `POST /v1/query` | Core | `RAGPipeline.run`; `top_k`, `include_trace`, optional `documents` |
-| 2 | `POST /v1/query:batch` | Core | sequential or parallel loop over #1; per-item envelopes + aggregate `summary`; `api.max_batch_size` |
+| 1 | `POST /v1/query` | Core | `RAGPipeline.run`; `top_k`, `include_trace`, optional `documents`; optional `rerank` (`true/false/null`) overrides `reranking.enabled`; optional `flag_run` persists metadata-only evidence keyed by tenant/owner/request_id; response includes `rerank_applied`/`flagged` (#310) |
+| 2 | `POST /v1/query:batch` | Core | sequential or parallel loop over #1; per-item envelopes + aggregate `summary`; `api.max_batch_size`; batch-level `rerank`/`flag_run` propagate to each item (#310) |
 | 2a | `POST /v1/operations/query` | Core | async query submit (issue #279); 202 + immediate `id/request_id`; bounded worker; owner+tenant scoped; completion recorded to history/telemetry/audit/cost |
 | 2b | `GET /v1/operations/{op_id}` | Core | poll async operation status/result/error; coarse progress; no cross-owner/tenant enumeration |
 | 2c | `GET /v1/operations` | Core | list in-progress + recent completed operations; unified with experiments; `status/kind/mine/owner/tenant/created_after/sort_by/order/page/page_size/recent_window_seconds/limit`; `total/page/page_size/has_more`; `mine=false` needs `governance` |

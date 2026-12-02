@@ -10,6 +10,7 @@ DEFAULT_NAMESPACES: Dict[str, str] = {
     "eval_trends": "eval_trends:point",
     "runs": "runs:run",
     "traces": "runs:trace",
+    "flagged_runs": "flagged:run",
     "approvals": "approvals",
     "identity_users": "identity:user",
     "identity_groups": "identity:group",
