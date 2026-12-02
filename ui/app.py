@@ -28,7 +28,31 @@ from ui.a11y import (
 from ui.a11y import (
     styles as a11y_styles,
 )
-from ui.access_view import access_view_models
+from ui.access_view import (
+    WIREFRAME_CAPABILITIES_SECTION as ACCESS_WIREFRAME_CAPABILITIES_SECTION,
+)
+from ui.access_view import (
+    WIREFRAME_HINT as ACCESS_WIREFRAME_HINT,
+)
+from ui.access_view import (
+    WIREFRAME_KPI_SECTION as ACCESS_WIREFRAME_KPI_SECTION,
+)
+from ui.access_view import (
+    WIREFRAME_MOCKUP_LABEL as ACCESS_WIREFRAME_MOCKUP_LABEL,
+)
+from ui.access_view import (
+    WIREFRAME_NOTES_SECTION as ACCESS_WIREFRAME_NOTES_SECTION,
+)
+from ui.access_view import (
+    WIREFRAME_PERSONA_SECTION as ACCESS_WIREFRAME_PERSONA_SECTION,
+)
+from ui.access_view import (
+    WIREFRAME_RAW_CAPTION as ACCESS_WIREFRAME_RAW_CAPTION,
+)
+from ui.access_view import (
+    access_view_models,
+    wireframe_access_view_models,
+)
 from ui.admin import confirm_action, scope_indicator
 from ui.admin_view import admin_view_models
 from ui.approval_view import (
@@ -3695,18 +3719,28 @@ def screen_access() -> None:
     result = api.access()
     if not require_ok(result):
         return
-    view = access_view_models(result.data)
+    view = wireframe_access_view_models(result.data, access_view_models(result.data))
+
+    st.caption(f"{ACCESS_WIREFRAME_MOCKUP_LABEL} - {ACCESS_WIREFRAME_HINT}")
+    if not view["has_context"]:
+        st.markdown(view["empty_state_markdown"], unsafe_allow_html=True)
+        return
 
     _render_trust_banner(
         "tenant_scoped", "Role and tenant scope are resolved from the signed request."
     )
+    st.caption(ACCESS_WIREFRAME_KPI_SECTION)
     st.markdown(kpi_strip_markdown(view["kpis"]), unsafe_allow_html=True)
+    st.caption(ACCESS_WIREFRAME_PERSONA_SECTION)
     st.markdown(view["summary_markdown"], unsafe_allow_html=True)
+    st.caption(ACCESS_WIREFRAME_CAPABILITIES_SECTION)
     st.markdown(view["capabilities_markdown"], unsafe_allow_html=True)
+    st.caption(ACCESS_WIREFRAME_NOTES_SECTION)
     st.markdown(view["policy_markdown"], unsafe_allow_html=True)
 
     with st.expander(DETAIL_EXPANDER_LABEL):
         st.json(view["raw"])
+    st.caption(ACCESS_WIREFRAME_RAW_CAPTION)
     st.caption(
         "The calling persona is resolved from `X-API-Key` (set it in the sidebar) "
         "or your single sign-on session; roles and capabilities live in "

@@ -888,6 +888,28 @@ def styles(
 .genai-access-notes {{ margin-bottom: var(--genai-gap); }}
 .genai-access-notes ul {{ margin: 0; padding-left: 1.2rem; }}
 .genai-access-notes li {{ margin-bottom: 0.3rem; }}
+.genai-access-wireframe-persona {{ margin-bottom: var(--genai-gap); }}
+.genai-access-wireframe-line {{
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+  font-size: var(--genai-font-caption);
+}}
+.genai-access-wireframe-group ul {{ list-style: none; }}
+.genai-access-wireframe-item {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.4rem;
+  align-items: baseline;
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--genai-border);
+}}
+.genai-access-wireframe-item:last-child {{ border-bottom: none; }}
+.genai-access-wireframe-grant {{ font-weight: 600; min-width: 6.5rem; }}
+.genai-access-wireframe-name {{ font-weight: 600; overflow-wrap: anywhere; }}
+.genai-access-wireframe-note {{ color: var(--genai-muted); flex: 1 1 14rem; }}
+.genai-access-wireframe-notes {{ margin-bottom: var(--genai-gap); }}
+.genai-access-wireframe-notes ul {{ margin: 0; padding-left: 1.2rem; }}
+.genai-access-wireframe-empty {{ padding: 0.75rem; }}
 .genai-settings-sections {{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr));
@@ -1040,6 +1062,8 @@ def styles(
   .genai-access-groups {{ grid-template-columns: 1fr; }}
   .genai-access-item {{ grid-template-columns: 1fr; gap: 0.15rem; }}
   .genai-access-note {{ grid-column: 1; }}
+  .genai-access-wireframe-grant {{ min-width: 100%; }}
+  .genai-access-wireframe-line {{ overflow-wrap: anywhere; }}
   .genai-admin-sections, .genai-admin-cards, .genai-settings-sections {{ grid-template-columns: 1fr; }}
   .genai-settings-sections .genai-card dl {{ grid-template-columns: 1fr; gap: 0.15rem; }}
   .genai-settings-sections .genai-card dd {{ margin-bottom: 0.35rem; }}
