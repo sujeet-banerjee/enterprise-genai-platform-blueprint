@@ -40,6 +40,52 @@ _SECRET_VALUE_RE = re.compile(
 )
 _FILENAME_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
+WIREFRAME_MOCKUP_LABEL = "Illustrative mock-up"
+WIREFRAME_FILTERS_SECTION = "Filters"
+WIREFRAME_FILTERS_CAPTION = (
+    "Limit and event_type narrow the returned page; request_id is a client-side "
+    "filter until the audit API supports it (#315)."
+)
+WIREFRAME_KPI_SECTION = "Summary KPIs"
+WIREFRAME_EXPORT_SECTION = "Prominent metadata-only export"
+WIREFRAME_EXPORT_CAPTION = (
+    "Details stay redacted in the timeline; export contains correlation metadata only."
+)
+WIREFRAME_TIMELINE_SECTION = "Timeline with event badges and correlation columns"
+WIREFRAME_DETAIL_SECTION = "Expanded event detail (redacted key-value + raw payload)"
+WIREFRAME_RAW_CAPTION = "Raw JSON is escaped and redacted before display."
+WIREFRAME_EMPTY_STATE = "No audit events returned for the current filters."
+
+__all__ = [
+    "WIREFRAME_DETAIL_SECTION",
+    "WIREFRAME_EMPTY_STATE",
+    "WIREFRAME_EXPORT_CAPTION",
+    "WIREFRAME_EXPORT_SECTION",
+    "WIREFRAME_FILTERS_CAPTION",
+    "WIREFRAME_FILTERS_SECTION",
+    "WIREFRAME_KPI_SECTION",
+    "WIREFRAME_MOCKUP_LABEL",
+    "WIREFRAME_RAW_CAPTION",
+    "WIREFRAME_TIMELINE_SECTION",
+    "audit_view_models",
+    "detail_html",
+    "event_badge",
+    "event_type_counts",
+    "export_csv",
+    "export_filename",
+    "export_json",
+    "export_rows",
+    "outcome_badge",
+    "outcome_counts",
+    "timeline_markdown",
+    "timeline_rows",
+    "wireframe_audit_view_models",
+    "wireframe_detail_markdown",
+    "wireframe_empty_state_markdown",
+    "wireframe_export_markdown",
+    "wireframe_filters_markdown",
+]
+
 
 def _text(value: Any) -> str:
     if value is None or isinstance(value, bool):
@@ -115,7 +161,7 @@ def outcome_badge(event: Any) -> Dict[str, Any]:
     return badge_model(_text(_mapping(event).get("outcome")) or "unknown")
 
 
-def detail_html(event: Any) -> str:
+def detail_html(event: Any, expanded: bool = False) -> str:
     """Render one expandable redacted audit detail block."""
     data = _mapping(event)
     summary = key_value_rows(
@@ -131,8 +177,9 @@ def detail_html(event: Any) -> str:
         }
     )
     payload = json.dumps(_scrub(redact_payload(dict(data))), indent=2, sort_keys=True, default=str)
+    open_attr = " open" if expanded else ""
     return (
-        '<details class="genai-audit-detail"><summary>Redacted detail</summary>'
+        f'<details class="genai-audit-detail"{open_attr}><summary>Redacted detail</summary>'
         f"{key_value_markdown(summary, title='Event detail')}"
         f"<pre>{escape(payload)}</pre></details>"
     )
@@ -195,6 +242,97 @@ def timeline_markdown(rows: Iterable[Mapping[str, Any]]) -> str:
         '<div class="genai-audit-timeline"><table class="genai-audit-table">'
         f"{header}<tbody>{''.join(body)}</tbody></table></div>"
     )
+
+
+def _wireframe_chips(rows: Iterable[tuple[str, Any]]) -> str:
+    chips: List[str] = []
+    for label, value in rows:
+        chips.append(
+            f'<span class="genai-chip genai-chip-neutral">'
+            f"{escape(_text(label))}: {escape(_text(value) or 'all')}</span>"
+        )
+    return "".join(chips)
+
+
+def wireframe_filters_markdown(
+    limit: Any,
+    event_type: Any = "",
+    request_id: Any = "",
+) -> str:
+    """Render the wireframe filter summary without claiming server-side #315 support."""
+    chips = _wireframe_chips(
+        (
+            ("Limit", limit),
+            ("event_type", event_type),
+            ("request_id", request_id),
+        )
+    )
+    return (
+        '<div class="genai-audit-wireframe-filters">'
+        f"{chips}"
+        f'<p class="genai-card-description">{escape(WIREFRAME_FILTERS_CAPTION)}</p>'
+        "</div>"
+    )
+
+
+def wireframe_export_markdown(rows: Iterable[Any]) -> str:
+    """Render the prominent metadata-only export cue and row count."""
+    items = list(rows or [])
+    chips = _wireframe_chips(
+        (
+            ("Rows", len(items)),
+            ("Contents", "metadata only"),
+        )
+    )
+    return (
+        '<div class="genai-audit-wireframe-export">'
+        f"{chips}"
+        f'<p class="genai-card-description">{escape(WIREFRAME_EXPORT_CAPTION)}</p>'
+        "</div>"
+    )
+
+
+def wireframe_detail_markdown(events: Iterable[Any]) -> str:
+    """Render the expanded, redacted detail for the first returned event."""
+    items = [event for event in (events or []) if _mapping(event)]
+    if not items:
+        return wireframe_empty_state_markdown()
+    return (
+        '<section class="genai-audit-wireframe-detail">'
+        f"<h4>{escape(WIREFRAME_DETAIL_SECTION)}</h4>"
+        f"{detail_html(items[0], expanded=True)}"
+        f'<p class="genai-card-description">{escape(WIREFRAME_RAW_CAPTION)}</p>'
+        "</section>"
+    )
+
+
+def wireframe_empty_state_markdown() -> str:
+    """Render the safe empty state used until #315 adds server-side audit filters."""
+    return (
+        '<div class="genai-card genai-audit-wireframe-empty genai-muted">'
+        f"{escape(WIREFRAME_EMPTY_STATE)}</div>"
+    )
+
+
+def wireframe_audit_view_models(
+    events: Iterable[Any],
+    view: Mapping[str, Any],
+    limit: Any = None,
+    event_type: Any = "",
+    request_id: Any = "",
+) -> Dict[str, Any]:
+    """Bundle the wireframe 250 sections around the existing audit view models."""
+    items = [event for event in (events or []) if _mapping(event)]
+    export = list(view.get("export") or [])
+    return {
+        "filters_markdown": wireframe_filters_markdown(
+            limit, event_type=event_type, request_id=request_id
+        ),
+        "export_markdown": wireframe_export_markdown(export),
+        "detail_markdown": wireframe_detail_markdown(items),
+        "empty_state_markdown": wireframe_empty_state_markdown(),
+        "has_events": bool(items and export),
+    }
 
 
 def _count_rows(events: Iterable[Any], key: str) -> List[Dict[str, Any]]:

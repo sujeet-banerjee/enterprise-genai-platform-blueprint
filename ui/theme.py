@@ -839,6 +839,26 @@ def styles(
   overflow-wrap: anywhere;
   font-size: var(--genai-font-caption);
 }}
+.genai-audit-wireframe-filters,
+.genai-audit-wireframe-export {{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.5rem;
+}}
+.genai-audit-wireframe-filters .genai-card-description,
+.genai-audit-wireframe-export .genai-card-description {{
+  flex-basis: 100%;
+  margin: 0.2rem 0 0;
+}}
+.genai-audit-wireframe-detail {{
+  margin-top: var(--genai-gap);
+  padding: 0.75rem;
+  border: 1px solid var(--genai-border);
+}}
+.genai-audit-wireframe-detail h4 {{ margin-top: 0; }}
+.genai-audit-wireframe-empty {{ padding: 0.75rem; }}
 .genai-access-groups {{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
@@ -1015,6 +1035,8 @@ def styles(
   .genai-decision-table {{ min-width: 44rem; }}
   .genai-table {{ min-width: 40rem; }}
   .genai-audit-table {{ min-width: 52rem; }}
+  .genai-audit-wireframe-filters,
+  .genai-audit-wireframe-export {{ flex-direction: column; align-items: flex-start; }}
   .genai-access-groups {{ grid-template-columns: 1fr; }}
   .genai-access-item {{ grid-template-columns: 1fr; gap: 0.15rem; }}
   .genai-access-note {{ grid-column: 1; }}

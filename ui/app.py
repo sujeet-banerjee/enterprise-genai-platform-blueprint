@@ -97,7 +97,26 @@ from ui.approvals import (
     summary_counts,
 )
 from ui.audit_view import (
+    WIREFRAME_DETAIL_SECTION as AUDIT_WIREFRAME_DETAIL_SECTION,
+)
+from ui.audit_view import (
+    WIREFRAME_EXPORT_SECTION as AUDIT_WIREFRAME_EXPORT_SECTION,
+)
+from ui.audit_view import (
+    WIREFRAME_FILTERS_SECTION as AUDIT_WIREFRAME_FILTERS_SECTION,
+)
+from ui.audit_view import (
+    WIREFRAME_KPI_SECTION as AUDIT_WIREFRAME_KPI_SECTION,
+)
+from ui.audit_view import (
+    WIREFRAME_MOCKUP_LABEL as AUDIT_WIREFRAME_MOCKUP_LABEL,
+)
+from ui.audit_view import (
+    WIREFRAME_TIMELINE_SECTION as AUDIT_WIREFRAME_TIMELINE_SECTION,
+)
+from ui.audit_view import (
     audit_view_models,
+    wireframe_audit_view_models,
 )
 from ui.audit_view import (
     export_csv as audit_export_csv,
@@ -3569,11 +3588,13 @@ def screen_audit() -> None:
     st.subheader("Audit")
     api = client()
 
+    st.caption(AUDIT_WIREFRAME_MOCKUP_LABEL)
     st.caption(
         "Append-only, redacted trail. Queries and pipeline rebuilds write events; "
         "no secrets or PII values are stored."
     )
     _render_trust_banner("redacted", "Audit payloads are masked before display and export.")
+    st.caption(AUDIT_WIREFRAME_FILTERS_SECTION)
     col1, col2, col3 = st.columns(3)
     with col1:
         limit = st.number_input(
@@ -3606,45 +3627,64 @@ def screen_audit() -> None:
                 f"Showing {len(events)} event(s) for request_id={rid} "
                 "(client-side filter over the returned page)."
             )
-            if st.button("Open trace for this request", key="audit_open_trace"):
+            if events and st.button("Open trace for this request", key="audit_open_trace"):
                 _open_evidence(TRACE_SCREEN, rid)
 
     view_data = dict(data)
     view_data["events"] = events
     view_data["count"] = len(events)
     view = audit_view_models(view_data, request_id=rid, event_type=event_type)
+    wireframe = wireframe_audit_view_models(
+        events,
+        view,
+        limit=int(limit),
+        event_type=event_type,
+        request_id=rid,
+    )
+
+    st.markdown(wireframe["filters_markdown"], unsafe_allow_html=True)
+    st.caption(AUDIT_WIREFRAME_KPI_SECTION)
     st.markdown(kpi_strip_markdown(view["kpis"]), unsafe_allow_html=True)
 
-    st.subheader("Export")
-    st.caption("Metadata-only CSV/JSON; redacted detail stays in the timeline.")
-    export_c1, export_c2 = st.columns(2)
-    with export_c1:
-        st.download_button(
-            "Download audit CSV",
-            data=view["export_csv"],
-            file_name=view["csv_filename"],
-            mime="text/csv",
-            key="audit_timeline_csv",
-        )
-    with export_c2:
-        st.download_button(
-            "Download audit JSON",
-            data=view["export_json"],
-            file_name=view["json_filename"],
-            mime="application/json",
-            key="audit_timeline_json",
-        )
+    st.subheader(AUDIT_WIREFRAME_EXPORT_SECTION)
+    st.markdown(wireframe["export_markdown"], unsafe_allow_html=True)
+    if wireframe["has_events"]:
+        export_c1, export_c2 = st.columns(2)
+        with export_c1:
+            st.download_button(
+                "Download audit CSV",
+                data=view["export_csv"],
+                file_name=view["csv_filename"],
+                mime="text/csv",
+                key="audit_timeline_csv",
+            )
+        with export_c2:
+            st.download_button(
+                "Download audit JSON",
+                data=view["export_json"],
+                file_name=view["json_filename"],
+                mime="application/json",
+                key="audit_timeline_json",
+            )
+    else:
+        st.markdown(wireframe["empty_state_markdown"], unsafe_allow_html=True)
 
-    st.markdown(
-        responsive_table_markdown(
-            view["timeline"],
-            table_markdown=view["timeline_markdown"],
-            title_columns=["event_type"],
-            class_name="audit-timeline",
-            screen="audit",
-        ),
-        unsafe_allow_html=True,
-    )
+    st.caption(AUDIT_WIREFRAME_TIMELINE_SECTION)
+    if view["timeline"]:
+        st.markdown(
+            responsive_table_markdown(
+                view["timeline"],
+                table_markdown=view["timeline_markdown"],
+                title_columns=["event_type"],
+                class_name="audit-timeline",
+                screen="audit",
+            ),
+            unsafe_allow_html=True,
+        )
+        st.caption(AUDIT_WIREFRAME_DETAIL_SECTION)
+        st.markdown(wireframe["detail_markdown"], unsafe_allow_html=True)
+    else:
+        st.markdown(wireframe["empty_state_markdown"], unsafe_allow_html=True)
     _render_saved_views("audit")
 
 
