@@ -666,6 +666,20 @@ reranking:
   active_reranker: cross_encoder
 ```
 
+You can also override reranking per request (issue #310) without rebuilding:
+
+```bash
+curl -X POST http://localhost:8000/v1/query \
+  -H "Content-Type: application/json" \
+  -d '{"query":"What is RAG?","rerank":false,"flag_run":true}'
+```
+
+`rerank` is `true`/`false`/omitted (`null`/missing = honor `reranking.enabled`).
+`flag_run=true` stores metadata-only evidence keyed by tenant/owner/request_id
+(digests/counts/timestamps/status), never raw query, retrieved docs, or tokens.
+Responses include `rerank_applied` and `flagged`; trace/audit carry redacted
+override/flag metadata.
+
 **Enable query expansion (multi-query retrieval)** - edit `config/retrieval.yaml`:
 
 ```yaml

@@ -117,6 +117,7 @@ class PipelineComponents:
     token_budget_service: TokenBudgetService
     generation_config: GenerationConfig
     cost_tracker: CostTracker
+    reranker_factory: Any = None
     query_expander: Any = None
     cache: Any = None
     redactor: Optional[SensitiveDataRedactor] = None
@@ -160,6 +161,7 @@ class PipelineComponents:
             generation_config=self.generation_config,
             cost_tracker=self.cost_tracker,
             reranker=self.reranker,
+            reranker_factory=self.reranker_factory,
             top_k=top_k,
             config_path=config_path,
             raise_on_failure=raise_on_failure,
@@ -260,6 +262,10 @@ def assemble_components(
         name=retriever_backend, docs=docs, embedder=embedder, chunk=chunk
     )
     reranker = reranker_registry.create(enabled=use_reranker)
+
+    def reranker_factory() -> Any:
+        return reranker_registry.create(enabled=True)
+
     evaluator = evaluator_registry.create()
     # Query expansion is opt-in; the LLM provider gets the active model injected
     # so it never loads a second copy (issue #23).
@@ -381,6 +387,7 @@ def assemble_components(
         embedder=embedder,
         retriever=retriever,
         reranker=reranker,
+        reranker_factory=reranker_factory,
         evaluator=evaluator,
         prompt_builder=prompt_builder,
         token_budget_service=token_budget_service,

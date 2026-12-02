@@ -122,6 +122,14 @@ class QueryRequest(BaseModel):
     include_trace: bool = Field(
         True, description="Include the redacted observability trace in the response."
     )
+    rerank: Optional[bool] = Field(
+        None,
+        description="Override reranking.enabled for this request: true forces it on, false skips it.",
+    )
+    flag_run: bool = Field(
+        False,
+        description="Persist metadata-only evidence for this run for later review.",
+    )
 
 
 class OperationSubmitRequest(QueryRequest):

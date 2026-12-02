@@ -49,6 +49,7 @@ def _repo(store: Any, namespace: str = "operations", **kwargs: Any) -> TypedRepo
 def test_namespace_key_conventions():
     assert DEFAULT_NAMESPACES["runs"] == "runs:run"
     assert DEFAULT_NAMESPACES["traces"] == "runs:trace"
+    assert DEFAULT_NAMESPACES["flagged_runs"] == "flagged:run"
     assert DEFAULT_NAMESPACES["identity_memberships"] == "identity:membership"
     assert repository_key("rbac:apikey", "digest") == "rbac:apikey:digest"
 

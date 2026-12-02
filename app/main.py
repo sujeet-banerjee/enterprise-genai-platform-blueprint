@@ -21,7 +21,7 @@ from app.bootstrap import (
 )
 from app.evaluation_api import EvaluationService, register_evaluation_routes
 from app.introspection import IntrospectionService
-from app.operations_api import register_operations_routes
+from app.operations_api import operation_owner, register_operations_routes
 from app.ops_api import RunHistory, register_ops_routes
 from app.pipeline import RAGPipeline
 from app.schemas import (
@@ -59,6 +59,7 @@ from core.services.auth_providers import (
     RepositoryScimDirectory,
 )
 from core.services.failure_classifier import FailureType
+from core.services.flagged_runs import FlaggedRunService
 from core.services.identity import (
     IdentityAuthError,
     IdentityResolver,
@@ -208,6 +209,14 @@ class BatchQueryRequest(BaseModel):
         None,
         ge=1,
         description="Concurrency for parallel batches; capped by api.batch_max_workers.",
+    )
+    rerank: Optional[bool] = Field(
+        None,
+        description="Override reranking.enabled for every query in this batch.",
+    )
+    flag_run: bool = Field(
+        False,
+        description="Persist metadata-only evidence for every query in this batch.",
     )
 
 
@@ -413,6 +422,9 @@ def create_app(
         except Exception:
             application.state.repositories = None
         repositories = getattr(application.state, "repositories", None)
+        application.state.flagged_runs = FlaggedRunService(
+            repositories.flagged_runs if repositories is not None else None
+        )
         application.state.api_keys = TenantApiKeyService(
             repositories.tenant_api_keys if repositories is not None else None,
             api_key_settings,
@@ -904,6 +916,9 @@ def create_app(
         block - because "personal data left the system" is exactly the kind of
         event an auditor looks for. Only the **class** and a **count** are
         stored; the matched value never reaches the audit trail.
+
+        Per-request rerank overrides and flagged runs (issue #310) are recorded
+        as redacted review/control events. Only override/flag metadata is stored.
         """
         audit = getattr(request.app.state, "audit", None)
         if audit is None or not getattr(audit, "enabled", False):
@@ -912,6 +927,23 @@ def create_app(
         _record_pii_audit(
             audit, request_id, result, tenant=tenant, attribution=attribution
         )
+
+        rerank_override = result.get("rerank_override")
+        flagged = bool(result.get("flagged", False))
+        if rerank_override not in (None, "auto") or flagged:
+            audit.record(
+                "run_review",
+                "flag_run" if flagged else "rerank_override",
+                "flagged" if flagged else "applied",
+                details={
+                    "rerank_override": rerank_override or "auto",
+                    "rerank_applied": bool(result.get("rerank_applied", False)),
+                    "flagged": flagged,
+                },
+                request_id=request_id,
+                tenant=tenant,
+                attribution=attribution,
+            )
 
         failure_type = result.get("failure_type")
         failure_tags = list(result.get("failure_tags") or [])
@@ -926,6 +958,8 @@ def create_app(
                 "failure_type": failure_type,
                 "failure_tags": failure_tags,
                 "cost_usd": float(cost.get("estimated_cost_usd") or 0.0),
+                "rerank_applied": bool(result.get("rerank_applied", False)),
+                "flagged": flagged,
             },
             request_id=request_id,
             tenant=tenant,
@@ -944,13 +978,21 @@ def create_app(
         """
         request_id = request_id or getattr(request.state, "request_id", None) or str(uuid.uuid4())
         pipeline = getattr(request.app.state, "pipeline", None)
+        rerank_override = (
+            "auto" if payload.rerank is None else ("on" if payload.rerank else "off")
+        )
         if pipeline is None:
-            return (
-                _error_envelope(
-                    "Pipeline is not ready.", FailureType.NOT_READY.value, [], request_id
-                ),
-                503,
+            envelope = _error_envelope(
+                "Pipeline is not ready.", FailureType.NOT_READY.value, [], request_id
             )
+            envelope.update(
+                {
+                    "rerank_override": rerank_override,
+                    "rerank_applied": False,
+                    "flagged": bool(payload.flag_run),
+                }
+            )
+            return envelope, 503
         # RBAC persona cap: clamp retrieval depth to the role's top_k_max (#29).
         role_top_k_max = getattr(request.state, "top_k_max", None)
         tenant = getattr(request.state, "tenant", None)
@@ -990,8 +1032,28 @@ def create_app(
                         "workspace": getattr(tenant, "workspace", None),
                         "app": getattr(tenant, "app", None),
                         "attribution": attribution.dimensions(),
+                        "rerank_override": rerank_override,
+                        "rerank_applied": False,
+                        "flagged": bool(payload.flag_run),
                     }
                 )
+                flagged_runs = getattr(request.app.state, "flagged_runs", None)
+                if payload.flag_run and flagged_runs is not None:
+                    try:
+                        flagged_runs.record(
+                            request_id=request_id,
+                            query=payload.query,
+                            result=envelope,
+                            tenant=tenant_id,
+                            owner=operation_owner(request),
+                            workspace=getattr(tenant, "workspace", None)
+                            if tenancy_enabled
+                            else None,
+                            app=getattr(tenant, "app", None) if tenancy_enabled else None,
+                            rerank_override=payload.rerank,
+                        )
+                    except Exception:
+                        pass
                 _record_query_audit(
                     request,
                     request_id,
@@ -1024,18 +1086,54 @@ def create_app(
                     "groups": list(getattr(request.state, "groups", None) or []),
                 }
             )
+        run_kwargs = dict(pipeline_kwargs)
+        try:
+            import inspect
+
+            run_params = inspect.signature(pipeline.run).parameters
+            if payload.rerank is not None and (
+                "rerank" in run_params
+                or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in run_params.values())
+            ):
+                run_kwargs["rerank"] = payload.rerank
+        except (TypeError, ValueError):  # pragma: no cover - legacy callables
+            pass
         try:
             result = pipeline.run(
                 payload.query,
                 top_k=effective_top_k,
                 raise_on_failure=False,
                 request_id=request_id,
-                **pipeline_kwargs,
+                **run_kwargs,
             )
         except Exception as exc:  # pragma: no cover - defensive
             envelope = _error_envelope(
                 str(exc), FailureType.UNKNOWN_FAILURE.value, [], request_id
             )
+            envelope.update(
+                {
+                    "rerank_override": rerank_override,
+                    "rerank_applied": False,
+                    "flagged": bool(payload.flag_run),
+                }
+            )
+            flagged_runs = getattr(request.app.state, "flagged_runs", None)
+            if payload.flag_run and flagged_runs is not None:
+                try:
+                    flagged_runs.record(
+                        request_id=request_id,
+                        query=payload.query,
+                        result=envelope,
+                        tenant=tenant_id,
+                        owner=operation_owner(request),
+                        workspace=getattr(tenant, "workspace", None)
+                        if tenancy_enabled
+                        else None,
+                        app=getattr(tenant, "app", None) if tenancy_enabled else None,
+                        rerank_override=payload.rerank,
+                    )
+                except Exception:
+                    pass
             if history is not None:
                 history.record(
                     request_id,
@@ -1079,10 +1177,29 @@ def create_app(
             attribution=attribution.dimensions(),
         )
 
+        flagged_runs = getattr(request.app.state, "flagged_runs", None)
+        if payload.flag_run and flagged_runs is not None:
+            try:
+                flagged_runs.record(
+                    request_id=request_id,
+                    query=payload.query,
+                    result=result,
+                    tenant=tenant_id,
+                    owner=operation_owner(request),
+                    workspace=getattr(tenant, "workspace", None) if tenancy_enabled else None,
+                    app=getattr(tenant, "app", None) if tenancy_enabled else None,
+                    rerank_override=payload.rerank,
+                )
+            except Exception:
+                pass
+
         payload_dict = dict(result)
         payload_dict.setdefault("error", None)
         payload_dict.setdefault("failure_type", None)
+        payload_dict.setdefault("rerank_applied", False)
+        payload_dict.setdefault("flagged", False)
         payload_dict["request_id"] = request_id
+        payload_dict["flagged"] = bool(payload.flag_run)
         if not payload.include_trace:
             payload_dict.pop("observability", None)
 
@@ -1311,7 +1428,11 @@ def create_app(
 
             def _run_one(index: int, query: str):
                 item_request = QueryRequest(
-                    query=query, top_k=payload.top_k, include_trace=payload.include_trace
+                    query=query,
+                    top_k=payload.top_k,
+                    include_trace=payload.include_trace,
+                    rerank=payload.rerank,
+                    flag_run=payload.flag_run,
                 )
                 return _execute_query(
                     request, item_request, f"{base_request_id}-{index}"
@@ -1326,7 +1447,11 @@ def create_app(
         else:
             for index, query in enumerate(payload.queries):
                 item_request = QueryRequest(
-                    query=query, top_k=payload.top_k, include_trace=payload.include_trace
+                    query=query,
+                    top_k=payload.top_k,
+                    include_trace=payload.include_trace,
+                    rerank=payload.rerank,
+                    flag_run=payload.flag_run,
                 )
                 body, _status = _execute_query(
                     request, item_request, f"{base_request_id}-{index}"
