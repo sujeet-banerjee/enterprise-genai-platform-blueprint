@@ -54,7 +54,19 @@ from ui.access_view import (
     wireframe_access_view_models,
 )
 from ui.admin import confirm_action, scope_indicator
-from ui.admin_view import admin_view_models
+from ui.admin_view import (
+    WIREFRAME_HINT as ADMIN_WIREFRAME_HINT,
+)
+from ui.admin_view import (
+    WIREFRAME_MOCKUP_LABEL as ADMIN_WIREFRAME_MOCKUP_LABEL,
+)
+from ui.admin_view import (
+    WIREFRAME_TITLE as ADMIN_WIREFRAME_TITLE,
+)
+from ui.admin_view import (
+    admin_view_models,
+    wireframe_admin_view_models,
+)
 from ui.approval_view import (
     WIREFRAME_CONFIRM_SECTION as APPROVAL_WIREFRAME_CONFIRM_SECTION,
 )
@@ -3749,7 +3761,7 @@ def screen_access() -> None:
 
 
 def screen_admin() -> None:
-    st.subheader("Admin")
+    st.subheader(ADMIN_WIREFRAME_TITLE)
     api = client()
 
     access = api.access()
@@ -3772,7 +3784,13 @@ def screen_admin() -> None:
     tenants_data = t_res.data if tenants_ok else {}
     users_data = u_res.data if users_ok else {}
     audit_data = audit.data if audit_ok else {}
-    view = admin_view_models(tenants_data, users_data, audit_data, access.data)
+    view = wireframe_admin_view_models(
+        tenants_data,
+        users_data,
+        audit_data,
+        access.data,
+        view=admin_view_models(tenants_data, users_data, audit_data, access.data),
+    )
 
     if tenants_ok:
         st.session_state.last_admin_at = "loaded"
@@ -3793,9 +3811,11 @@ def screen_admin() -> None:
     else:
         scope = scope_indicator({})
 
+    st.caption(f"{ADMIN_WIREFRAME_MOCKUP_LABEL} - {ADMIN_WIREFRAME_HINT}")
     st.markdown(kpi_strip_markdown(view["kpis"]), unsafe_allow_html=True)
     st.markdown(view["banners_markdown"], unsafe_allow_html=True)
     st.markdown(view["sections_markdown"], unsafe_allow_html=True)
+    st.caption(view["change_hint"])
 
     rows = audit_export_data_rows(audit_data.get("events") or [])
     if rows:
@@ -3806,6 +3826,7 @@ def screen_admin() -> None:
             mime="text/csv",
         )
 
+    st.caption(view["raw_caption"])
     with st.expander(DETAIL_EXPANDER_LABEL):
         st.json(view["raw"])
 

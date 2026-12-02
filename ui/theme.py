@@ -949,6 +949,13 @@ def styles(
   gap: 0.5rem;
 }}
 .genai-admin-card-head h4 {{ margin: 0; overflow-wrap: anywhere; }}
+.genai-admin-wireframe-tenant {{ padding: 0.75rem; }}
+.genai-admin-wireframe-line {{
+  margin: 0.3rem 0 0;
+  color: var(--genai-muted);
+  font-size: var(--genai-font-caption);
+  overflow-wrap: anywhere;
+}}
 .genai-admin-change p {{ color: var(--genai-muted); margin-bottom: 0; }}
 .genai-admin-table {{
   width: 100%;
@@ -1065,6 +1072,7 @@ def styles(
   .genai-access-wireframe-grant {{ min-width: 100%; }}
   .genai-access-wireframe-line {{ overflow-wrap: anywhere; }}
   .genai-admin-sections, .genai-admin-cards, .genai-settings-sections {{ grid-template-columns: 1fr; }}
+  .genai-admin-card-head {{ flex-wrap: wrap; }}
   .genai-settings-sections .genai-card dl {{ grid-template-columns: 1fr; gap: 0.15rem; }}
   .genai-settings-sections .genai-card dd {{ margin-bottom: 0.35rem; }}
   .genai-feedback-table {{ min-width: 48rem; }}
