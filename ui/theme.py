@@ -414,6 +414,17 @@ def styles(
   gap: var(--genai-gap);
 }}
 .genai-responsive-table__cards .genai-card {{ margin-bottom: 0; }}
+.genai-responsive-wireframe-summary {{
+  padding: 0.6rem 0.75rem;
+  margin: 0.5rem 0 0;
+}}
+.genai-responsive-wireframe-summary h4 {{ margin: 0 0 0.25rem; font-size: 0.95rem; }}
+.genai-responsive-wireframe-summary p {{
+  margin: 0 0 0.25rem;
+  font-size: var(--genai-font-caption);
+  line-height: 1.4;
+}}
+.genai-responsive-wireframe-summary p:last-child {{ margin-bottom: 0; }}
 .genai-density-approvals .genai-card,
 .genai-density-audit .genai-card,
 .genai-density-traces .genai-card,

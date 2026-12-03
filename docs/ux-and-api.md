@@ -310,9 +310,14 @@ query text, workspace and saved views survive). Every text/muted/accent/status t
 meets WCAG 2.2 AA (4.5:1) against its background and chart colours meet 3:1;
 `theme.theme_contrast_rows()` produces the evidence. Tables that cannot fit degrade to
 `.genai-card` cards that preserve **every** column and action, so no control disappears
-on narrow viewports. Tokens, breakpoints and the degradation contract are documented in
-[layout-and-theme.md](layout-and-theme.md); `tests/test_ui_theme.py` covers the helpers
-and the app wiring.
+on narrow viewports. Approved wireframe 255 (`Responsive density parity`) makes this
+contract explicit: `Desktop 1280 px` keeps a contained scrolling table, `Mobile 375 px /
+tablet 768 px` render one-column cards with no page-level horizontal scroll, and
+`Compact operational density` tightens card padding/margins for `Approvals | Audit |
+Traces | Admin` without hiding labels, values, filters or actions. Tokens, breakpoints
+and the degradation contract are documented in [layout-and-theme.md](layout-and-theme.md);
+`tests/test_ui_theme.py`, `tests/test_ui_responsive.py` and
+`tests/test_ui_wireframe_255.py` cover the helpers and the app wiring.
 
 ### Persistent workspace and shareable deep links (#151)
 
@@ -467,6 +472,7 @@ Streamlit-free) and is covered by `tests/test_ui_dataset_studio.py`.
 | (wireframe implementation) | approved wireframe 252 Admin parity: `Illustrative mock-up - HTTP-only console` caption, tenant isolation/directory KPIs, scope + change-control banners, compact tenant policy cards, identity directory table, `Recent audit (metadata only)` table, confirmation-gated tenant updates, safe empty states, audit CSV export, and redacted raw expander | #336 (`ui/wireframes-240-256`) |
 | (wireframe implementation) | approved wireframe 253 Settings parity: `Illustrative mock-up - HTTP-only console` caption, redacted effective-config caption, compact models/retrieval/reranking/evaluation/guardrails/observability/cache cards, KPI summary, safe no-config empty state, `Raw (redacted)` advanced expander with masked secrets/env references, and `Illustrative wireframe - not a screenshot` footnote | #337 (`ui/wireframes-240-256`) |
 | (wireframe implementation) | approved wireframe 254 Feedback parity: `Illustrative mock-up - HTTP-only console` caption, privacy/redaction banner, Total/Flagged/Promoted/Open-flags KPIs, compact reason breakdown, status/reason-badged review table, JSON/CSV exports, selected-request card with Save/Promote/Open trace/Remove actions, redacted raw payload, safe empty state, and wireframe footnote | #338 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 255 Responsive density parity: global table-to-card degradation caption in Appearance, desktop contained-table/mobile one-column-card contract, no page-level horizontal scroll, compact operational density for Approvals/Audit/Traces/Admin, and `Illustrative wireframe - not a screenshot` footnote | #339 (`ui/wireframes-240-256`) |
 
 The forward roadmap (horizons H0-H4, workstreams A-M) is tracked in
 [enterprise-roadmap.md](enterprise-roadmap.md) and the GitHub Project board. Async
