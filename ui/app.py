@@ -456,7 +456,27 @@ from ui.query_studio import (
     wireframe_trace_caption,
 )
 from ui.responsive import responsive_table_markdown
-from ui.settings_view import RAW_EXPANDER_LABEL, settings_view_models
+from ui.settings_view import (
+    RAW_EXPANDER_LABEL,
+    settings_view_models,
+    wireframe_settings_empty_state_markdown,
+    wireframe_settings_view_models,
+)
+from ui.settings_view import (
+    WIREFRAME_CAPTION as SETTINGS_WIREFRAME_CAPTION,
+)
+from ui.settings_view import (
+    WIREFRAME_FOOTNOTE as SETTINGS_WIREFRAME_FOOTNOTE,
+)
+from ui.settings_view import (
+    WIREFRAME_HINT as SETTINGS_WIREFRAME_HINT,
+)
+from ui.settings_view import (
+    WIREFRAME_MOCKUP_LABEL as SETTINGS_WIREFRAME_MOCKUP_LABEL,
+)
+from ui.settings_view import (
+    WIREFRAME_TITLE as SETTINGS_WIREFRAME_TITLE,
+)
 from ui.shell import (
     PAGE_ICON,
     PAGE_TITLE,
@@ -4348,10 +4368,10 @@ def screen_feedback() -> None:
 
 
 def screen_settings() -> None:
-    st.subheader("Settings (read-only)")
+    st.subheader(SETTINGS_WIREFRAME_TITLE)
     api = client()
 
-    st.caption("Read-only view of the redacted effective configuration. YAML files are the source of truth.")
+    st.caption(SETTINGS_WIREFRAME_CAPTION)
     _render_trust_banner("read_only", "YAML files are the source of truth.")
     _render_trust_banner("redacted", "Secret-like values are masked in this view.")
     config = api.effective_config()
@@ -4372,13 +4392,22 @@ def screen_settings() -> None:
             providers[key] = result.data
         else:
             require_ok(result)
-    view = settings_view_models(effective, providers)
+    view = wireframe_settings_view_models(
+        effective,
+        providers,
+        view=settings_view_models(effective, providers),
+    )
+    st.caption(f"{SETTINGS_WIREFRAME_MOCKUP_LABEL} - {SETTINGS_WIREFRAME_HINT}")
     st.markdown(view["kpis_markdown"], unsafe_allow_html=True)
     st.markdown(view["sections_markdown"], unsafe_allow_html=True)
+    if not view["has_config"]:
+        st.markdown(wireframe_settings_empty_state_markdown(), unsafe_allow_html=True)
     with st.expander("Design system (component library)", expanded=False):
         st.markdown(design_system_markdown(), unsafe_allow_html=True)
+    st.caption(f"{view['raw_caption']} - {view['raw_hint']}")
     with st.expander(RAW_EXPANDER_LABEL, expanded=False):
         st.json(view["raw"])
+    st.caption(SETTINGS_WIREFRAME_FOOTNOTE)
 
 
 SCREENS = {

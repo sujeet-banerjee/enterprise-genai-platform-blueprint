@@ -931,6 +931,12 @@ def styles(
   margin: 0;
   overflow-wrap: anywhere;
 }}
+.genai-settings-wireframe-sections {{
+  margin-bottom: var(--genai-gap);
+}}
+.genai-settings-wireframe-empty {{
+  padding: 0.75rem;
+}}
 .genai-admin-sections {{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr));

@@ -23,6 +23,18 @@ from ui.components import (
 
 RAW_EXPANDER_LABEL = "Raw (redacted)"
 
+WIREFRAME_TITLE = "Settings (read-only)"
+WIREFRAME_MOCKUP_LABEL = "Illustrative mock-up"
+WIREFRAME_HINT = "HTTP-only console"
+WIREFRAME_CAPTION = (
+    "Redacted effective configuration - YAML files remain the source of truth"
+)
+WIREFRAME_KPI_SECTION = "Active model | Retriever | Reranking | Evaluator | Cache"
+WIREFRAME_RAW_CAPTION = "advanced expander - full config and provider payloads"
+WIREFRAME_RAW_HINT = "secrets and environment references masked"
+WIREFRAME_FOOTNOTE = "Illustrative wireframe - not a screenshot"
+WIREFRAME_EMPTY_STATE = "No effective configuration returned by /v1/config."
+
 SECRET_VALUE_RE = re.compile(
     r"\bsk-[A-Za-z0-9_-]{8,}\b|\bBearer\s+[^\s]+",
     re.IGNORECASE,
@@ -296,6 +308,247 @@ def settings_kpis(
             kpi_model("Cache", format_bool(cache_raw, "Enabled", "Disabled"), hint="cache.enabled"),
         ]
     )
+
+
+def _wireframe_setting_rows(
+    config: Mapping[str, Any], providers: Mapping[str, Any]
+) -> List[Tuple[str, str, List[Dict[str, Any]]]]:
+    models = _first_payload(providers, ("models",))
+    retrievers = _first_payload(providers, ("retrievers",))
+    rerankers = _first_payload(providers, ("rerankers",))
+    evaluators = _first_payload(providers, ("evaluators",))
+    guardrails = _first_payload(providers, ("guardrails",))
+    retrieval = _first_payload(config, ("retrieval.retrieval", "retrieval"))
+    cache = _first_payload(config, ("retrieval.cache", "cache"))
+
+    model_names = _provider_values(models.get("models")) or _provider_values(
+        _nested(config, "models.models")
+    )
+    evaluator_names = _provider_values(evaluators.get("providers"))
+    input_rules = _provider_values(guardrails.get("input")) or _provider_values(
+        _nested(config, "guardrails.input")
+    )
+    redaction = _first_scalar(
+        config, ("observability.redaction.enabled", "observability.redaction")
+    )
+
+    return [
+        (
+            "Models",
+            "Active model, embedding model and provider definitions.",
+            key_value_rows(
+                {
+                    "active_model": _text(
+                        _first_scalar(config, ("models.active_model",))
+                        or _field(models, "active")
+                    )
+                    or "-",
+                    "providers": ", ".join(model_names) or "-",
+                },
+                labels={"active_model": "active model", "providers": "providers"},
+                redact=False,
+            ),
+        ),
+        (
+            "Retrieval",
+            "Default retriever, similarity metric and retrieval providers.",
+            key_value_rows(
+                {
+                    "default_retriever": _text(
+                        _first_scalar(
+                            config,
+                            (
+                                "retrieval.retrieval.default_retriever",
+                                "retrieval.default_retriever",
+                            ),
+                        )
+                        or _field(retrievers, "default_retriever")
+                    )
+                    or "-",
+                    "top_k": _text(
+                        _first_scalar(
+                            config, ("retrieval.retrieval.top_k", "retrieval.top_k")
+                        )
+                        or _field(retrieval, "top_k")
+                    )
+                    or "-",
+                },
+                labels={"default_retriever": "default retriever", "top_k": "top k"},
+                redact=False,
+            ),
+        ),
+        (
+            "Reranking",
+            "Reranking policy and active reranker.",
+            key_value_rows(
+                {
+                    "enabled": format_bool(
+                        _first_scalar(
+                            config, ("retrieval.reranking.enabled", "reranking.enabled")
+                        )
+                        if _first_scalar(
+                            config, ("retrieval.reranking.enabled", "reranking.enabled")
+                        )
+                        is not None
+                        else _field(rerankers, "enabled")
+                    ),
+                    "active_reranker": _text(
+                        _first_scalar(
+                            config,
+                            (
+                                "retrieval.reranking.active_reranker",
+                                "reranking.active_reranker",
+                            ),
+                        )
+                        or _field(rerankers, "active_reranker")
+                    )
+                    or "-",
+                },
+                labels={"enabled": "enabled", "active_reranker": "active reranker"},
+                redact=False,
+            ),
+        ),
+        (
+            "Evaluation",
+            "Evaluator policy, active evaluator and available evaluators.",
+            key_value_rows(
+                {
+                    "active_evaluator": _text(
+                        _first_scalar(
+                            config,
+                            (
+                                "retrieval.evaluation.active_evaluator",
+                                "evaluation.active_evaluator",
+                            ),
+                        )
+                        or _field(evaluators, "active_evaluator")
+                    )
+                    or "-",
+                    "providers": ", ".join(evaluator_names) or "-",
+                },
+                labels={
+                    "active_evaluator": "active evaluator",
+                    "providers": "providers",
+                },
+                redact=False,
+            ),
+        ),
+        (
+            "Guardrails",
+            "Safety profile and configured guardrail chains.",
+            key_value_rows(
+                {
+                    "profile": _text(
+                        _first_scalar(config, ("guardrails.profile",))
+                        or _field(guardrails, "profile")
+                    )
+                    or "-",
+                    "input_rules": ", ".join(input_rules) or "-",
+                },
+                labels={"profile": "profile", "input_rules": "input rules"},
+                redact=False,
+            ),
+        ),
+        (
+            "Observability",
+            "Logging, tracing, redaction, PII and audit settings.",
+            key_value_rows(
+                {
+                    "log_level": _text(
+                        _first_scalar(config, ("observability.log_level",))
+                    )
+                    or "-",
+                    "redaction": format_bool(
+                        redaction, "enabled", "disabled", fallback=_text(redaction) or "-"
+                    ),
+                },
+                labels={"log_level": "log level", "redaction": "redaction"},
+                redact=False,
+            ),
+        ),
+        (
+            "Cache",
+            "Response cache size and expiry policy.",
+            key_value_rows(
+                {
+                    "enabled": format_bool(_field(cache, "enabled")),
+                    "max_entries": _text(_field(cache, "max_entries")) or "-",
+                },
+                labels={"enabled": "enabled", "max_entries": "max entries"},
+                redact=False,
+            ),
+        ),
+    ]
+
+
+def wireframe_settings_sections(
+    config: Any = None, providers: Optional[Mapping[str, Any]] = None
+) -> List[Dict[str, Any]]:
+    """Build the seven compact Settings cards from approved wireframe 253."""
+    safe_config = _mapping(redact_settings_payload(config))
+    safe_providers = _mapping(redact_settings_payload(providers or {}))
+    return [
+        section_card_model(title, description, key_value_markdown(rows))
+        for title, description, rows in _wireframe_setting_rows(
+            safe_config, safe_providers
+        )
+    ]
+
+
+def wireframe_settings_sections_markdown(
+    sections: Sequence[Mapping[str, Any]],
+) -> str:
+    """Render the approved wireframe 253 compact Settings card grid."""
+    if not sections:
+        return '<div class="genai-card genai-muted">No configuration sections available.</div>'
+    cards = "".join(section_card_markdown(section) for section in sections)
+    return (
+        '<div class="genai-settings-sections genai-settings-wireframe-sections">'
+        f"{cards}</div>"
+    )
+
+
+def wireframe_settings_empty_state_markdown() -> str:
+    """Render the safe empty state when no effective configuration is returned."""
+    return (
+        '<div class="genai-card genai-muted genai-settings-wireframe-empty">'
+        f"{WIREFRAME_EMPTY_STATE}</div>"
+    )
+
+
+def wireframe_settings_view_models(
+    config: Any = None,
+    providers: Optional[Mapping[str, Any]] = None,
+    view: Any = None,
+) -> Dict[str, Any]:
+    """Build the complete wireframe 253 Settings view model."""
+    safe_config = _mapping(redact_settings_payload(config))
+    safe_providers = _mapping(redact_settings_payload(providers or {}))
+    base = (
+        dict(view)
+        if isinstance(view, Mapping)
+        else settings_view_models(safe_config, safe_providers)
+    )
+    sections = wireframe_settings_sections(safe_config, safe_providers)
+    kpis = settings_kpis(safe_config, safe_providers)
+    result = dict(base)
+    result.update(
+        {
+            "kpis": kpis,
+            "kpis_markdown": kpi_strip_markdown(kpis),
+            "sections": sections,
+            "sections_markdown": wireframe_settings_sections_markdown(sections),
+            "mockup": WIREFRAME_MOCKUP_LABEL,
+            "hint": WIREFRAME_HINT,
+            "caption": WIREFRAME_CAPTION,
+            "raw_caption": WIREFRAME_RAW_CAPTION,
+            "raw_hint": WIREFRAME_RAW_HINT,
+            "footnote": WIREFRAME_FOOTNOTE,
+            "empty_state": WIREFRAME_EMPTY_STATE,
+            "has_config": bool(safe_config),
+        }
+    )
+    return result
 
 
 def settings_sections_markdown(sections: Sequence[Mapping[str, Any]]) -> str:
