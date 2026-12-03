@@ -1030,6 +1030,19 @@ def styles(
 }}
 .genai-feedback-reason-bar {{ display: block; height: 100%; background: var(--genai-accent); }}
 .genai-feedback-reason-count {{ font-variant-numeric: tabular-nums; font-weight: 600; }}
+.genai-feedback-wireframe-reasons {{
+  margin-bottom: var(--genai-gap);
+}}
+.genai-feedback-wireframe-reasons h4 {{ margin: 0 0 0.35rem; }}
+.genai-feedback-wireframe-reason {{
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.8fr) minmax(4rem, 1.2fr) auto;
+  gap: 0.5rem;
+  padding: 0.15rem 0;
+}}
+.genai-feedback-wireframe-reason span:first-child {{ color: var(--genai-muted); }}
+.genai-feedback-wireframe-table {{ margin-bottom: var(--genai-gap); }}
+.genai-feedback-wireframe-empty {{ padding: 0.75rem; }}
 @media (min-width: 1024px) {{
   [data-testid="stSidebar"] > div:first-child {{
     position: sticky;
