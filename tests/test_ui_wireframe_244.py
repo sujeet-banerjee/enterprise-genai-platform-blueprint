@@ -235,6 +235,20 @@ def test_app_wires_wireframe_244_sections_and_safe_empty_state():
     assert source.count('st.subheader("Traces")') == 1
 
 
+def test_trace_clear_resets_widget_keys_from_callback_only():
+    source = APP.read_text(encoding="utf-8")
+    screen = _function_body(source, "screen_traces")
+    callback = _function_body(source, "_clear_trace_lookup")
+    assert 'clear_col.button("Clear", key="trace_clear", on_click=_clear_trace_lookup)' in screen
+    assert 'st.session_state.trace_request_id = ""' in callback
+    assert 'st.session_state.trace_compare_request_id = ""' in callback
+    assert 'st.session_state.last_trace_request_id = ""' in callback
+    after_widgets = screen[screen.index('key="trace_request_id"') :]
+    assert 'st.session_state.trace_request_id = ""' not in after_widgets
+    assert 'st.session_state.trace_compare_request_id = ""' not in after_widgets
+    assert "st.rerun()" not in screen
+
+
 def test_wireframe_helpers_stay_pure_and_http_only():
     tree = ast.parse(MODULE.read_text(encoding="utf-8"))
     imported = set()

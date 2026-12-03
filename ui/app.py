@@ -295,7 +295,21 @@ from ui.feedback_view import (
     RAW_EXPANDER_LABEL as FEEDBACK_RAW_EXPANDER_LABEL,
 )
 from ui.feedback_view import (
+    WIREFRAME_FOOTNOTE as FEEDBACK_WIREFRAME_FOOTNOTE,
+)
+from ui.feedback_view import (
+    WIREFRAME_HINT as FEEDBACK_WIREFRAME_HINT,
+)
+from ui.feedback_view import (
+    WIREFRAME_MOCKUP_LABEL as FEEDBACK_WIREFRAME_MOCKUP_LABEL,
+)
+from ui.feedback_view import (
+    WIREFRAME_TITLE as FEEDBACK_WIREFRAME_TITLE,
+)
+from ui.feedback_view import (
     feedback_view_models,
+    wireframe_feedback_empty_state_markdown,
+    wireframe_feedback_view_models,
 )
 from ui.governance import (
     WIREFRAME_COST_FOOTNOTE as GOVERNANCE_COST_FOOTNOTE,
@@ -456,7 +470,27 @@ from ui.query_studio import (
     wireframe_trace_caption,
 )
 from ui.responsive import responsive_table_markdown
-from ui.settings_view import RAW_EXPANDER_LABEL, settings_view_models
+from ui.settings_view import (
+    RAW_EXPANDER_LABEL,
+    settings_view_models,
+    wireframe_settings_empty_state_markdown,
+    wireframe_settings_view_models,
+)
+from ui.settings_view import (
+    WIREFRAME_CAPTION as SETTINGS_WIREFRAME_CAPTION,
+)
+from ui.settings_view import (
+    WIREFRAME_FOOTNOTE as SETTINGS_WIREFRAME_FOOTNOTE,
+)
+from ui.settings_view import (
+    WIREFRAME_HINT as SETTINGS_WIREFRAME_HINT,
+)
+from ui.settings_view import (
+    WIREFRAME_MOCKUP_LABEL as SETTINGS_WIREFRAME_MOCKUP_LABEL,
+)
+from ui.settings_view import (
+    WIREFRAME_TITLE as SETTINGS_WIREFRAME_TITLE,
+)
 from ui.shell import (
     PAGE_ICON,
     PAGE_TITLE,
@@ -4053,6 +4087,12 @@ def _render_evidence_pack(
         st.code(markdown, language="markdown")
 
 
+def _clear_trace_lookup() -> None:
+    st.session_state.trace_request_id = ""
+    st.session_state.trace_compare_request_id = ""
+    st.session_state.last_trace_request_id = ""
+
+
 def screen_traces() -> None:
     st.subheader("Traces")
     st.caption(WIREFRAME_LOOKUP_SECTION)
@@ -4077,11 +4117,7 @@ def screen_traces() -> None:
     compare_autoload = bool(st.session_state.pop("trace_compare_autoload", False))
     lookup = lookup_col.button("Look up trace", key="trace_lookup")
     compare = compare_col.button("Compare requests", key="trace_compare")
-    if clear_col.button("Clear", key="trace_clear"):
-        st.session_state.trace_request_id = ""
-        st.session_state.trace_compare_request_id = ""
-        st.session_state.last_trace_request_id = ""
-        st.rerun()
+    clear_col.button("Clear", key="trace_clear", on_click=_clear_trace_lookup)
 
     primary_error = validate_request_id(request_id) if request_id else ""
     compare_error = validate_request_id(compare_request_id) if compare_request_id else ""
@@ -4176,7 +4212,10 @@ def screen_feedback() -> None:
 
     """Review flagged runs, capture notes, and promote them to datasets (#158)."""
 
-    st.subheader("Feedback")
+    st.subheader(FEEDBACK_WIREFRAME_TITLE)
+    st.caption(
+        f"{FEEDBACK_WIREFRAME_MOCKUP_LABEL} - {FEEDBACK_WIREFRAME_HINT}"
+    )
 
     _render_trust_banner("redacted", "Notes and exports are redacted before sharing.")
     notice = st.session_state.pop("feedback_notice", "")
@@ -4202,12 +4241,19 @@ def screen_feedback() -> None:
     options = ["(select)"] + [item["request_id"] for item in annotations]
     selected = st.selectbox("Annotated request", options, key="feedback_selected_request")
 
-    view = feedback_view_models(
+    view = wireframe_feedback_view_models(
         annotations,
         reason=reason,
         promoted=promoted,
         search=search,
         selected=selected,
+        view=feedback_view_models(
+            annotations,
+            reason=reason,
+            promoted=promoted,
+            search=search,
+            selected=selected,
+        ),
     )
 
     st.markdown(view["privacy_markdown"])
@@ -4218,11 +4264,14 @@ def screen_feedback() -> None:
             view["rows"],
             table_markdown=view["table_markdown"],
             title_columns=["request_id"],
-            class_name="feedback-table",
+            class_name="feedback-wireframe-table",
         ),
         unsafe_allow_html=True,
     )
     st.caption(f"Showing {view['filtered_count']} of {view['total_count']} annotation(s).")
+    if not view["has_rows"]:
+        st.markdown(wireframe_feedback_empty_state_markdown(), unsafe_allow_html=True)
+    st.caption(view["actions_caption"])
 
     if view["exports"]:
         export_columns = st.columns(len(view["exports"]))
@@ -4244,6 +4293,7 @@ def screen_feedback() -> None:
         item = view["selected"] or {}
 
         st.markdown(view["selected_markdown"])
+        st.caption(view["selected_actions_caption"])
 
         with st.form(f"feedback_edit::{selected}"):
 
@@ -4339,17 +4389,19 @@ def screen_feedback() -> None:
 
             st.rerun()
 
+    st.caption(f"{view['raw_caption']} - {view['raw_hint']}")
     with st.expander(FEEDBACK_RAW_EXPANDER_LABEL, expanded=False):
         st.json(view["raw"])
 
     st.caption("Feedback annotations are part of your workspace; use Export/Import workspace to persist or share (redacted).")
+    st.caption(FEEDBACK_WIREFRAME_FOOTNOTE)
 
 
 def screen_settings() -> None:
-    st.subheader("Settings (read-only)")
+    st.subheader(SETTINGS_WIREFRAME_TITLE)
     api = client()
 
-    st.caption("Read-only view of the redacted effective configuration. YAML files are the source of truth.")
+    st.caption(SETTINGS_WIREFRAME_CAPTION)
     _render_trust_banner("read_only", "YAML files are the source of truth.")
     _render_trust_banner("redacted", "Secret-like values are masked in this view.")
     config = api.effective_config()
@@ -4370,13 +4422,22 @@ def screen_settings() -> None:
             providers[key] = result.data
         else:
             require_ok(result)
-    view = settings_view_models(effective, providers)
+    view = wireframe_settings_view_models(
+        effective,
+        providers,
+        view=settings_view_models(effective, providers),
+    )
+    st.caption(f"{SETTINGS_WIREFRAME_MOCKUP_LABEL} - {SETTINGS_WIREFRAME_HINT}")
     st.markdown(view["kpis_markdown"], unsafe_allow_html=True)
     st.markdown(view["sections_markdown"], unsafe_allow_html=True)
+    if not view["has_config"]:
+        st.markdown(wireframe_settings_empty_state_markdown(), unsafe_allow_html=True)
     with st.expander("Design system (component library)", expanded=False):
         st.markdown(design_system_markdown(), unsafe_allow_html=True)
+    st.caption(f"{view['raw_caption']} - {view['raw_hint']}")
     with st.expander(RAW_EXPANDER_LABEL, expanded=False):
         st.json(view["raw"])
+    st.caption(SETTINGS_WIREFRAME_FOOTNOTE)
 
 
 SCREENS = {

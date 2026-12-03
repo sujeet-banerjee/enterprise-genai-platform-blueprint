@@ -41,11 +41,32 @@ from ui.feedback import (
 )
 
 RAW_EXPANDER_LABEL = "Raw (redacted)"
+
+WIREFRAME_TITLE = "Feedback"
+WIREFRAME_MOCKUP_LABEL = "Illustrative mock-up"
+WIREFRAME_HINT = "HTTP-only console"
+WIREFRAME_PRIVACY_NOTE = (
+    "Privacy & redaction - notes stay out of share links; exports are redacted"
+)
+WIREFRAME_KPI_SECTION = "Total | Flagged | Promoted | Open flags"
+WIREFRAME_REASON_SECTION = "Reason breakdown"
+WIREFRAME_TABLE_HEADERS = (
+    "Request id | Reason | State | Query | Reviewer note | Tenant | User | Created"
+)
+WIREFRAME_ACTIONS = (
+    "Export feedback (JSON)   Export feedback (CSV)   Review selected run   Open trace"
+)
+WIREFRAME_SELECTED_ACTIONS = "Save changes   Promote to dataset   Remove flag"
+WIREFRAME_RAW_CAPTION = "annotations, filtered set, selected item, summary"
+WIREFRAME_RAW_HINT = "secrets and note literals masked"
+WIREFRAME_FOOTNOTE = "Illustrative wireframe - not a screenshot"
+
 PRIVACY_NOTE = (
     "Notes are redacted and stay out of share links; only request id, flag and reason are shared. "
     "Exports and raw payloads are redacted before leaving the console."
 )
 _EMPTY_MESSAGE = "No flagged runs match the current filters. Flag a run from Query Studio or Traces."
+WIREFRAME_EMPTY_STATE = _EMPTY_MESSAGE
 _MAX_ROWS = 50
 _MAX_TEXT = 180
 _REASON_TONES = {
@@ -249,6 +270,116 @@ def feedback_exports(annotations: Iterable[Mapping[str, Any]]) -> List[Dict[str,
             "key": "feedback_export_csv",
         },
     ]
+
+
+def wireframe_feedback_kpis(
+    annotations: Iterable[Mapping[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Build the four compact KPI tiles from approved wireframe 254."""
+    summary = reason_summary(list(annotations))
+    return [
+        kpi_model("Total", summary["total"]),
+        kpi_model("Flagged", summary["flagged"]),
+        kpi_model("Promoted", summary["promoted"]),
+        kpi_model(
+            "Open flags",
+            max(summary["flagged"] - summary["promoted"], 0),
+            hint="flagged but not promoted",
+        ),
+    ]
+
+
+def wireframe_reason_markdown(rows: Sequence[Mapping[str, Any]]) -> str:
+    """Render recorded reasons as the compact wireframe 254 breakdown."""
+    items = [
+        (escape(_text(row.get("label")) or "other"), max(int(row.get("count") or 0), 0))
+        for row in rows or []
+    ]
+    items = [(label, count) for label, count in items if count]
+    if not items:
+        return (
+            '<div class="genai-feedback-wireframe-reasons genai-muted">'
+            "No reasons recorded.</div>"
+        )
+    parts = [
+        '<div class="genai-feedback-wireframe-reasons">',
+        f"<h4>{escape(WIREFRAME_REASON_SECTION)}</h4>",
+    ]
+    for label, count in items:
+        bars = "#" * max(1, min(count, 8))
+        parts.append(
+            '<div class="genai-feedback-wireframe-reason">'
+            f"<span>{label}</span><span>[{bars}]</span><span>{count}</span></div>"
+        )
+    parts.append("</div>")
+    return "".join(parts)
+
+
+def wireframe_table_markdown(rows: Sequence[Mapping[str, Any]]) -> str:
+    """Wrap the structured feedback table in the wireframe 254 container."""
+    return (
+        '<div class="genai-feedback-wireframe-table">'
+        f"{feedback_table_markdown(rows)}</div>"
+    )
+
+
+def wireframe_feedback_empty_state_markdown() -> str:
+    """Render the safe no-annotations state for wireframe 254."""
+    return (
+        '<div class="genai-card genai-muted genai-feedback-wireframe-empty">'
+        f"{WIREFRAME_EMPTY_STATE}</div>"
+    )
+
+
+def wireframe_feedback_view_models(
+    annotations: Optional[Iterable[Mapping[str, Any]]] = None,
+    *,
+    reason: Any = ANY_REASON,
+    promoted: Any = ANY_PROMOTED,
+    search: Any = "",
+    selected: Any = None,
+    view: Any = None,
+) -> Dict[str, Any]:
+    """Build the complete wireframe 254 Feedback view model."""
+    base = (
+        dict(view)
+        if isinstance(view, Mapping)
+        else feedback_view_models(
+            annotations,
+            reason=reason,
+            promoted=promoted,
+            search=search,
+            selected=selected,
+        )
+    )
+    kpis = wireframe_feedback_kpis(base.get("annotations") or [])
+    result = dict(base)
+    result.update(
+        {
+            "kpis": kpis,
+            "kpis_markdown": kpi_strip_markdown(kpis),
+            "reasons_markdown": wireframe_reason_markdown(base.get("reasons") or []),
+            "table_markdown": wireframe_table_markdown(base.get("rows") or []),
+            "privacy_markdown": alert_markdown(
+                alert_model(
+                    "Privacy & redaction", WIREFRAME_PRIVACY_NOTE, tone="info"
+                )
+            ),
+            "mockup": WIREFRAME_MOCKUP_LABEL,
+            "hint": WIREFRAME_HINT,
+            "privacy_note": WIREFRAME_PRIVACY_NOTE,
+            "kpi_caption": WIREFRAME_KPI_SECTION,
+            "table_headers": WIREFRAME_TABLE_HEADERS,
+            "actions_caption": WIREFRAME_ACTIONS,
+            "selected_actions_caption": WIREFRAME_SELECTED_ACTIONS,
+            "raw_caption": WIREFRAME_RAW_CAPTION,
+            "raw_hint": WIREFRAME_RAW_HINT,
+            "footnote": WIREFRAME_FOOTNOTE,
+            "empty_state": WIREFRAME_EMPTY_STATE,
+            "has_rows": bool(base.get("rows")),
+        }
+    )
+    return result
 
 
 def feedback_view_models(
