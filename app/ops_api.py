@@ -25,6 +25,7 @@ from app.schemas import (
     EvalAlertsResponse,
     EvalTrendsResponse,
     GovernanceStatusResponse,
+    GuardrailDecisionsResponse,
     MetricsResponse,
     ModelSeriesResponse,
     TraceResponse,
@@ -133,6 +134,8 @@ class RunHistory:
         series_bucket_seconds: int = 3600,
         series_max_points: int = 240,
         series_max_models: int = 50,
+        max_decisions: int = 1000,
+        decision_page_size_max: int = 100,
     ):
         self.max_runs = int(max_runs)
         self.max_traces = int(max_traces)
@@ -141,6 +144,8 @@ class RunHistory:
         self.series_bucket_seconds = int(series_bucket_seconds)
         self.series_max_points = int(series_max_points)
         self.series_max_models = int(series_max_models)
+        self.max_decisions = int(max_decisions)
+        self.decision_page_size_max = max(1, int(decision_page_size_max))
         self._runs: Deque[Dict[str, Any]] = deque(maxlen=self.max_runs)
         self._traces: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
         self._lock = threading.Lock()
@@ -209,20 +214,54 @@ class RunHistory:
         }
         failure_type = result.get("failure_type")
         failure_tags = [str(tag) for tag in (result.get("failure_tags") or [])]
+        recorded_at = round(
+            float(timestamp if timestamp is not None else time.time()), 6
+        )
+        cache_hit = result.get("cache_hit") is True
         guardrail_decisions: List[Dict[str, str]] = []
+        guardrail_history: List[Dict[str, Any]] = []
         # Cache hits replay the original decisions without running a guardrail
-        # (issue #87), so they are excluded from hit-rate aggregation.
-        if result.get("cache_hit") is not True:
-            for decision in result.get("guardrail_decisions") or []:
-                if not isinstance(decision, dict):
-                    continue
+        # (issue #87), so they are excluded from hit-rate aggregation. They are
+        # still recorded in the per-decision history with ``replayed=True`` so
+        # the console can explain the replay without inflating hit-rate (#313).
+        for decision in result.get("guardrail_decisions") or []:
+            if not isinstance(decision, dict):
+                continue
+            name = str(decision.get("guardrail") or "unknown")
+            outcome = str(decision.get("decision") or "allow")
+            stage = str(decision.get("stage") or "")
+            if not cache_hit:
                 guardrail_decisions.append(
                     {
-                        "guardrail": str(decision.get("guardrail") or "unknown"),
-                        "decision": str(decision.get("decision") or "allow"),
-                        "stage": str(decision.get("stage") or ""),
+                        "guardrail": name,
+                        "decision": outcome,
+                        "stage": stage,
                     }
                 )
+            if (
+                self.max_decisions <= 0
+                or len(guardrail_history) >= self.max_decisions
+            ):
+                continue
+            labels = [
+                self._redactor.redact_text(str(label))
+                for label in (decision.get("labels") or [])
+            ]
+            reason = decision.get("reason")
+            guardrail_history.append(
+                {
+                    "request_id": request_id,
+                    "guardrail": name,
+                    "decision": outcome,
+                    "stage": stage,
+                    "labels": labels,
+                    "reason": self._redactor.redact_text(str(reason))
+                    if reason is not None
+                    else None,
+                    "timestamp": recorded_at,
+                    "replayed": cache_hit,
+                }
+            )
         raw_attribution = attribution
         if raw_attribution is None:
             raw_attribution = result.get("attribution")
@@ -245,9 +284,7 @@ class RunHistory:
             model = result.get("llm_model")
         entry = {
             "request_id": request_id,
-            "timestamp": round(
-                float(timestamp if timestamp is not None else time.time()), 6
-            ),
+            "timestamp": recorded_at,
             "tenant": tenant if tenant is not None else result.get("tenant"),
             "attribution": dimensions,
             "model": str(model or "unknown"),
@@ -257,6 +294,7 @@ class RunHistory:
             "cost_usd": float(cost.get("estimated_cost_usd") or 0.0),
             "latency": latency,
             "guardrail_decisions": guardrail_decisions,
+            "guardrail_history": guardrail_history,
         }
         with self._lock:
             self._runs.append(entry)
@@ -720,6 +758,94 @@ class RunHistory:
             payload["tenant"] = str(tenant)
         return payload
 
+    def guardrail_decisions(
+        self,
+        tenant: Optional[str] = None,
+        *,
+        request_id: Optional[str] = None,
+        guardrail: Optional[str] = None,
+        decision: Optional[str] = None,
+        stage: Optional[str] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> Dict[str, Any]:
+        """Bounded, redacted per-guardrail decision history (#313)."""
+        runs = self._runs_for(tenant, since=since, until=until)
+        rows: List[Dict[str, Any]] = []
+        if self.max_decisions > 0:
+            for entry in runs:
+                for item in entry.get("guardrail_history") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    if request_id is not None and str(item.get("request_id")) != str(
+                        request_id
+                    ):
+                        continue
+                    if guardrail is not None and str(item.get("guardrail")) != str(
+                        guardrail
+                    ):
+                        continue
+                    if decision is not None and str(item.get("decision")) != str(
+                        decision
+                    ):
+                        continue
+                    if stage is not None and str(item.get("stage")) != str(stage):
+                        continue
+                    rows.append(
+                        {
+                            "request_id": str(item.get("request_id") or ""),
+                            "tenant": entry.get("tenant"),
+                            "guardrail": str(item.get("guardrail") or "unknown"),
+                            "decision": str(item.get("decision") or "allow"),
+                            "stage": str(item.get("stage") or ""),
+                            "labels": list(item.get("labels") or []),
+                            "reason": item.get("reason"),
+                            "timestamp": float(item.get("timestamp") or 0.0),
+                            "replayed": bool(item.get("replayed", False)),
+                        }
+                    )
+        rows.sort(
+            key=lambda row: (
+                row["timestamp"],
+                row["request_id"],
+                row["guardrail"],
+                row["stage"],
+            ),
+            reverse=True,
+        )
+        rows = rows[: self.max_decisions]
+        total = len(rows)
+        page = max(1, int(page))
+        page_size = max(1, min(int(page_size), self.decision_page_size_max))
+        start = (page - 1) * page_size
+        items = rows[start : start + page_size]
+        pages = int(math.ceil(total / page_size)) if total else 0
+        payload: Dict[str, Any] = {
+            "decisions": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "pages": pages,
+            "has_more": start + len(items) < total,
+            "filters": {
+                key: value
+                for key, value in (
+                    ("request_id", request_id),
+                    ("guardrail", guardrail),
+                    ("decision", decision),
+                    ("stage", stage),
+                )
+                if value is not None
+            },
+            "since": round(float(since), 6) if since is not None else None,
+            "until": round(float(until), 6) if until is not None else None,
+        }
+        if tenant is not None:
+            payload["tenant"] = str(tenant)
+        return payload
+
 
 def register_ops_routes(
     application: FastAPI,
@@ -835,6 +961,98 @@ def register_ops_routes(
             else None,
             "applied_window_seconds": applied_window,
         }, None
+
+    @application.get(
+        "/v1/guardrails/decisions", response_model=GuardrailDecisionsResponse
+    )
+    def guardrail_decisions_endpoint(
+        request: Request,
+        tenant: Optional[str] = None,
+        request_id: Optional[str] = None,
+        guardrail: Optional[str] = None,
+        decision: Optional[str] = None,
+        stage: Optional[str] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+        page: int = 1,
+        page_size: Optional[int] = None,
+    ):
+        """Bounded, redacted per-guardrail decision history (#313)."""
+        history, error = _history(request)
+        if error is not None:
+            return error
+        scope, scope_error = _tenant_scope(request, tenant)
+        if scope_error is not None:
+            return scope_error
+        effective_page_size = (
+            min(50, history.decision_page_size_max)
+            if page_size is None
+            else int(page_size)
+        )
+        if (
+            page < 1
+            or effective_page_size < 1
+            or effective_page_size > history.decision_page_size_max
+        ):
+            return JSONResponse(
+                status_code=400,
+                content=error_envelope(
+                    "page must be >= 1 and page_size must be within the configured bound.",
+                    FailureType.INVALID_REQUEST.value,
+                    ["invalid_pagination"],
+                    _request_id(request),
+                ),
+            )
+        if decision is not None and decision not in ("allow", "redact", "block"):
+            return JSONResponse(
+                status_code=400,
+                content=error_envelope(
+                    "decision must be one of allow, redact or block.",
+                    FailureType.INVALID_REQUEST.value,
+                    ["invalid_decision"],
+                    _request_id(request),
+                ),
+            )
+        try:
+            since_value = _parse_timestamp(since, "since")
+            until_value = _parse_timestamp(until, "until")
+        except ValueError as exc:
+            return JSONResponse(
+                status_code=400,
+                content=error_envelope(
+                    str(exc),
+                    FailureType.INVALID_REQUEST.value,
+                    ["invalid_time_filter"],
+                    _request_id(request),
+                ),
+            )
+        if (
+            since_value is not None
+            and until_value is not None
+            and since_value > until_value
+        ):
+            return JSONResponse(
+                status_code=400,
+                content=error_envelope(
+                    "since must be before until.",
+                    FailureType.INVALID_REQUEST.value,
+                    ["invalid_time_filter"],
+                    _request_id(request),
+                ),
+            )
+        payload = history.guardrail_decisions(
+            scope,
+            request_id=request_id,
+            guardrail=guardrail,
+            decision=decision,
+            stage=stage,
+            since=since_value,
+            until=until_value,
+            page=page,
+            page_size=effective_page_size,
+        )
+        payload["request_id"] = _request_id(request)
+        return GuardrailDecisionsResponse(**payload)
 
     @application.get("/v1/governance/status", response_model=GovernanceStatusResponse)
     def governance_status(

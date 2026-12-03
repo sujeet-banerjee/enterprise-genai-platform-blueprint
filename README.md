@@ -152,6 +152,7 @@ the lifespan startup hook (not at import). Endpoints:
 - `GET /v1/config` - redacted effective configuration
 - `GET /v1/models`, `/v1/embedding-models`, `/v1/retrievers`, `/v1/rerankers`, `/v1/evaluators` - introspection
 - `GET /v1/guardrails` - resolved input/output guardrail chains (previewable while disabled)
+- `GET /v1/guardrails/decisions` - bounded, redacted per-decision history (filters, pagination, cache replays flagged)
 - `GET /v1/approvals`, `GET /v1/approvals/{request_id}`, `POST /v1/approvals/{request_id}/decision` - HITL approval queue (paginated + server-side filters/sort, tenant-scoped) and approve/reject decisions (off by default; requires the `approve` capability)
 - `POST /v1/evaluate` - run an evaluator on a query/response
 - `POST /v1/experiments` / `GET /v1/experiments/{exp_id}` - launch and poll experiments
@@ -873,6 +874,9 @@ allow_rebuild: true
 max_batch_size: 25
 history_max_runs: 1000
 trace_store_max: 500
+guardrail_history:
+  max_decisions: 1000
+  page_size_max: 100
 ```
 
 **Enable Prometheus metrics + the Grafana pack** - install the optional extra, then scrape

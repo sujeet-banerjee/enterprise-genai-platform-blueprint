@@ -310,6 +310,9 @@ def create_app(
     metrics_view_config = api_config.get("metrics") or {}
     if not isinstance(metrics_view_config, dict):
         metrics_view_config = {}
+    guardrail_history_config = api_config.get("guardrail_history") or {}
+    if not isinstance(guardrail_history_config, dict):
+        guardrail_history_config = {}
     rate_limit_settings = RateLimitSettings.from_config(api_config)
     api_key_settings = ApiKeySettings.from_config(api_config)
 
@@ -424,6 +427,10 @@ def create_app(
             ),
             series_max_points=int(metrics_view_config.get("series_max_points", 240)),
             series_max_models=int(metrics_view_config.get("series_max_models", 50)),
+            max_decisions=int(guardrail_history_config.get("max_decisions", 1000)),
+            decision_page_size_max=int(
+                guardrail_history_config.get("page_size_max", 100)
+            ),
         )
         try:
             application.state.repositories = build_repositories(
@@ -591,6 +598,8 @@ def create_app(
             "/v1/metrics",
             "/v1/attribution",
         ) or path.startswith("/v1/traces/"):
+            return "governance"
+        if path == "/v1/guardrails/decisions":
             return "governance"
         if path in (
             "/v1/access",

@@ -106,6 +106,34 @@ class GuardrailsResponse(BaseModel):
     errors: List[str] = []
 
 
+class GuardrailDecisionRecord(BaseModel):
+    """One redacted guardrail decision (issue #313)."""
+
+    request_id: str
+    tenant: Optional[str] = None
+    guardrail: str
+    decision: str
+    stage: str = ""
+    labels: List[str] = []
+    reason: Optional[str] = None
+    timestamp: float = 0.0
+    replayed: bool = False
+
+
+class GuardrailDecisionsResponse(BaseModel):
+    decisions: List[GuardrailDecisionRecord] = []
+    total: int = 0
+    page: int = 1
+    page_size: int = 50
+    pages: int = 0
+    has_more: bool = False
+    filters: Dict[str, Any] = {}
+    since: Optional[float] = None
+    until: Optional[float] = None
+    tenant: Optional[str] = None
+    request_id: Optional[str] = None
+
+
 class EffectiveConfigResponse(BaseModel):
     """Redacted effective configuration."""
 

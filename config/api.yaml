@@ -44,6 +44,13 @@ metrics:
   series_max_points: 240
   series_max_models: 50
 
+# Bounded per-decision guardrail history (issue #313). ``max_decisions`` caps
+# retained rows (0 disables recording); ``page_size_max`` bounds
+# GET /v1/guardrails/decisions.
+guardrail_history:
+  max_decisions: 1000
+  page_size_max: 100
+
 # Upper bound for ``page_size`` on the HITL approvals queue (issue #175).
 # ``GET /v1/approvals`` rejects larger pages with a 400 ``approval_invalid``
 # envelope; the default page size is 50.

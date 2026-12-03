@@ -42,6 +42,7 @@ EXPECTED_PATHS = {
     "/v1/rerankers",
     "/v1/evaluators",
     "/v1/guardrails",
+    "/v1/guardrails/decisions",
     "/v1/evaluate",
     "/v1/eval/trends",
     "/v1/eval/alerts",
