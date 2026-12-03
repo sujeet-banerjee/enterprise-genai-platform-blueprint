@@ -23,6 +23,7 @@ from app.schemas import (
     EvalTrendsResponse,
     GovernanceStatusResponse,
     MetricsResponse,
+    TraceResponse,
 )
 from core.registry.pii_registry import PiiRegistry
 from core.services.attribution import AttributionContext, current_attribution
@@ -520,7 +521,7 @@ def register_ops_routes(
             request_id=request_id,
         )
 
-    @application.get("/v1/traces/{request_id}")
+    @application.get("/v1/traces/{request_id}", response_model=TraceResponse)
     def trace_lookup(request: Request, request_id: str, tenant: Optional[str] = None):
         history, error = _history(request)
         if error is not None:

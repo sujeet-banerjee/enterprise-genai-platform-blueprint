@@ -1169,6 +1169,10 @@ def create_app(
         if telemetry is not None:
             telemetry.record(result)
 
+        # Ensure flagged runs are visible to the audit/evidence trail (#311):
+        # the pipeline always returns ``flagged=False`` mid-run, so reflect the
+        # caller's flag before recording the audit decision.
+        result["flagged"] = bool(payload.flag_run)
         _record_query_audit(
             request,
             request_id,
