@@ -294,6 +294,12 @@ class GovernanceStatusResponse(BaseModel):
     safety_margin_tokens: Optional[int] = None
     avg_chunk_tokens: Optional[int] = None
     window: Dict[str, Any] = {}
+    window_seconds: Optional[float] = None
+    since: Optional[float] = None
+    until: Optional[float] = None
+    app: Optional[str] = None
+    user: Optional[str] = None
+    model: Optional[str] = None
     tenant: Optional[str] = None
     request_id: Optional[str] = None
 
@@ -311,6 +317,40 @@ class MetricsResponse(BaseModel):
     guardrails: Dict[str, Any] = {}
     eval: Dict[str, Any] = {}
     operations: Dict[str, Any] = {}
+    window_seconds: Optional[float] = None
+    since: Optional[float] = None
+    until: Optional[float] = None
+    filters: Dict[str, Any] = {}
+    tenant: Optional[str] = None
+    request_id: Optional[str] = None
+
+
+class ModelSeriesPoint(BaseModel):
+    bucket_start: float = 0.0
+    requests: int = 0
+    failures: int = 0
+    cost_usd: float = 0.0
+    mean_latency_ms: Optional[float] = None
+
+
+class ModelSeriesEntry(BaseModel):
+    model: str = "unknown"
+    requests: int = 0
+    successes: int = 0
+    failures: int = 0
+    cost_usd: float = 0.0
+    latency_ms: LatencyStat = LatencyStat()
+    series: List[ModelSeriesPoint] = []
+
+
+class ModelSeriesResponse(BaseModel):
+    models: List[ModelSeriesEntry] = []
+    window_seconds: Optional[float] = None
+    since: Optional[float] = None
+    until: Optional[float] = None
+    bucket_seconds: float = 0.0
+    max_points: int = 0
+    filters: Dict[str, Any] = {}
     tenant: Optional[str] = None
     request_id: Optional[str] = None
 
@@ -417,6 +457,10 @@ class AttributionStats(BaseModel):
 class AttributionReportResponse(BaseModel):
     window_seconds: Optional[float] = None
     since: Optional[float] = None
+    until: Optional[float] = None
+    app: Optional[str] = None
+    user: Optional[str] = None
+    model: Optional[str] = None
     total_requests: int = 0
     total_cost_usd: float = 0.0
     by_tenant: Dict[str, AttributionStats] = {}

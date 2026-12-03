@@ -32,6 +32,18 @@ max_batch_size: 25
 # ``parallel: true``; issue #27). Request ``max_workers`` is clamped to this.
 batch_max_workers: 4
 
+# Bounds for the filterable governance views and CSV export (issue #312).
+# ``window_max_seconds`` clamps a requested rolling window on
+# /v1/governance/status, /v1/attribution, /v1/metrics and export/series views.
+# ``export_max_rows`` caps /v1/governance/export.csv; ``series_*`` bound
+# /v1/metrics/models (bucket size, points and models returned).
+metrics:
+  window_max_seconds: 604800
+  export_max_rows: 1000
+  series_bucket_seconds: 3600
+  series_max_points: 240
+  series_max_models: 50
+
 # Upper bound for ``page_size`` on the HITL approvals queue (issue #175).
 # ``GET /v1/approvals`` rejects larger pages with a 400 ``approval_invalid``
 # envelope; the default page size is 50.
