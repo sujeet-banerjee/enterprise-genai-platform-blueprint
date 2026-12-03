@@ -156,14 +156,14 @@ the lifespan startup hook (not at import). Endpoints:
 - `POST /v1/evaluate` - run an evaluator on a query/response
 - `POST /v1/experiments` / `GET /v1/experiments/{exp_id}` - launch and poll experiments
 - `POST /v1/pipeline:rebuild` - runtime component swap via config overrides (gated by `api.allow_rebuild`)
-- `GET /v1/governance/status`, `GET /v1/traces/{request_id}`, `GET /v1/metrics` - governance & observability
+- `GET /v1/governance/status`, `GET /v1/traces/{request_id}`, `GET /v1/metrics`, `GET /v1/metrics/models`, `GET /v1/governance/export.csv` - governance & observability (time/app/user/model filters; redacted CSV; per-model series)
 - `GET /metrics` - Prometheus exposition (requires the optional `observability` extra; 503 otherwise)
 - `GET /v1/audit` - read the redacted append-only audit trail (`event_type`/`limit` filters); `/v1/audit/evidence`, `/v1/audit/export`, `/v1/audit/verify` and `POST /v1/audit/purge` add compliance evidence, export, chain verification and retention purge
 - `GET /v1/access` - report the calling persona's role, effective permissions, tenant scope, workspace/app and identity status
 - `GET/POST /v1/admin/auth-providers`, `GET/PATCH/DELETE /v1/admin/auth-providers/{provider_id}`, `POST /v1/admin/auth-providers/{provider_id}:test` - capability-gated registry of OIDC/SCIM/SAML-bridge providers; secrets are env references only and never echoed
 - `GET/POST /v1/admin/tenants/{tenant_id}/api-keys`, `POST .../api-keys/{key_id}:rotate`, `DELETE .../api-keys/{key_id}` - per-tenant API-key lifecycle (`X-API-Key`); raw secrets are shown once, storage keeps an HMAC digest + visible prefix only (off by default; requires `rebuild`/`admin`)
 - `GET /v1/tenants` - resolved tenant/workspace/app identity and per-tenant policy
-- `GET /v1/attribution` - request/spend totals grouped by tenant/workspace/app/user/cost_center (`tenant`, `window_seconds` filters)
+- `GET /v1/attribution` - request/spend totals grouped by tenant/workspace/app/user/cost_center (`tenant`, `window_seconds`, `since`, `until`, `app`, `user`, `model` filters)
 - `GET /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}`, `GET /v1/admin/users` - tenant policy admin + identity directory (requires the `admin` or `rebuild` capability)
 - Interactive docs at `/docs`
 

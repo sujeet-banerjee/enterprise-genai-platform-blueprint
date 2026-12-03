@@ -51,6 +51,8 @@ EXPECTED_PATHS = {
     "/v1/governance/status",
     "/v1/traces/{request_id}",
     "/v1/metrics",
+    "/v1/metrics/models",
+    "/v1/governance/export.csv",
     "/v1/audit",
     "/v1/audit/evidence",
     "/v1/audit/export",

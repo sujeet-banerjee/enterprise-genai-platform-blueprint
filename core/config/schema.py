@@ -252,6 +252,14 @@ class ApiKeysConfig(_StrictModel):
     max_page_size: Optional[int] = None
 
 
+class MetricsViewConfig(_StrictModel):
+    window_max_seconds: Optional[float] = Field(default=None, ge=0)
+    export_max_rows: Optional[int] = Field(default=None, ge=0)
+    series_bucket_seconds: Optional[int] = Field(default=None, ge=1)
+    series_max_points: Optional[int] = Field(default=None, ge=1)
+    series_max_models: Optional[int] = Field(default=None, ge=1)
+
+
 class ApiConfig(_StrictModel):
     require_api_key: Optional[bool] = None
     api_key: Optional[str] = None
@@ -264,6 +272,7 @@ class ApiConfig(_StrictModel):
     approvals_page_size_max: Optional[int] = None
     rate_limit: Optional[RateLimitConfig] = None
     operations: Optional[OperationsConfig] = None
+    metrics: Optional[MetricsViewConfig] = None
 
 
 # -- audit.yaml ----------------------------------------------------------

@@ -55,7 +55,7 @@ non-trivial consumer and living proof that the contract is sufficient.
 
 ## 4. Current state (shipped)
 
-- **HTTP surface** — 48 application routes (see §5) plus the generated `/docs`,
+- **HTTP surface** — 53 application routes (see §5) plus the generated `/docs`,
   `/redoc` and `/openapi.json`, all with typed response models where the payload is
   structured (`app/schemas.py`). Cross-cutting: `/v1` prefix, error
   envelope, `X-Request-ID` echo, optional config-driven API-key stub
@@ -162,7 +162,7 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 | 10 | `GET /v1/access` | Introspection | RBAC roles/personas, capabilities, request caps (config-driven, disabled by default); includes the caller's resolved tenant and `auth_method` (`anonymous`, `api_key`, `tenant_api_key`, or the IdP method) |
 | 10b | `GET /v1/tenants` | Introspection | tenant/workspace/app identity + per-tenant policy (budget cap, retrieval depth, model allow-list, overlays); caller's resolved tenant + all configured tenants (#48) |
 | 10c | `GET/POST/DELETE /scim/v2/Users` (`/scim/v2/Users/{user_id}`), `/scim/v2/Groups` (`/scim/v2/Groups/{group_id}`) | Provisioning | SCIM 2.0 user/group lifecycle; dedicated SCIM bearer token; group membership feeds IdP-group -> RBAC role mapping (#49) |
-| 10d | `GET /v1/attribution` | Governance | request/spend totals grouped by tenant/workspace/app/user/cost_center over a rolling window (`tenant`, `window_seconds` filters) (#50) |
+| 10d | `GET /v1/attribution` | Governance | request/spend totals grouped by tenant/workspace/app/user/cost_center over a rolling window (`tenant`, `window_seconds`, `since`, `until`, `app`, `user`, `model` filters) (#50, #312) |
 | 10e | `GET /v1/admin/tenants` | Admin | tenant list with policy/limits; requires the `admin` (or `rebuild`) capability (#57) |
 | 10f | `POST /v1/admin/tenants/{tenant_id}` | Admin | apply a tenant policy update (budget cap etc.); returns the updated tenant list (#57) |
 | 10g | `GET /v1/admin/users` | Admin | identity/SCIM directory users; empty when identity is disabled (#57) |
@@ -178,9 +178,11 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 | 12 | `POST /v1/experiments` | Evaluation | 202; single run or `compare_embedding_models` / `compare_chunking_strategies` |
 | 13 | `GET /v1/experiments/{exp_id}` | Evaluation | status/result from the bounded experiment store |
 | 14 | `POST /v1/pipeline:rebuild` | What-if | construct-then-swap overrides; gated by `api.allow_rebuild` |
-| 15 | `GET /v1/governance/status` | Governance | limits from config + spend window + counters (reported even when disabled) |
+| 15 | `GET /v1/governance/status` | Governance | limits from config + spend window + counters (reported even when disabled); `window_seconds`/`since`/`until`/`app`/`user`/`model` filters bounded by `api.metrics` (#312) |
 | 16 | `GET /v1/traces/{request_id}` | Observability | last-trace store (bounded LRU) with redacted `stages[]` timeline (`name`/`start_ms`/`duration_ms`/`share_pct`/`status`/`span_id`); 404 `trace_not_found` |
-| 17 | `GET /v1/metrics` | Observability | aggregate stage latencies (mean/p50/p95), failures by type/tag, cost, guardrails, cache, eval trend/alert summary |
+| 17 | `GET /v1/metrics` | Observability | aggregate stage latencies (mean/p50/p95), failures by type/tag, cost, guardrails, cache, eval trend/alert summary; same time/app/user/model filters (#312) |
+| 17a | `GET /v1/metrics/models` | Observability | bounded per-model cost/latency totals plus time-bucket series (`bucket_seconds`, `max_points`; caps from `api.metrics`) (#312) |
+| 17b | `GET /v1/governance/export.csv` | Governance | redacted, formula-safe CSV of the filtered run window (bounded by `api.metrics.export_max_rows`) (#312) |
 | 18 | `GET /metrics` | Ops | Prometheus exposition of the same run counters (optional extra) |
 | 19 | `GET /v1/audit` | Governance | audit events with `limit`/`event_type` filters; redacted | `AuditEventsResponse` | `audit` |
 | 20 | `GET /v1/audit/evidence` | Governance | evidence pack for a time window (`start`/`end`/`tenant`); optional `request_id` adds chain segment, verification, config revision and the redacted trace (`evidence_not_found` 404) | `EvidencePack` | `audit` |

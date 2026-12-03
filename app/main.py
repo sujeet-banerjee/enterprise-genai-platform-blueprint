@@ -307,6 +307,9 @@ def create_app(
     max_batch_size = int(api_config.get("max_batch_size", 25))
     batch_max_workers = int(api_config.get("batch_max_workers", 4))
     approvals_page_size_max = int(api_config.get("approvals_page_size_max", 100))
+    metrics_view_config = api_config.get("metrics") or {}
+    if not isinstance(metrics_view_config, dict):
+        metrics_view_config = {}
     rate_limit_settings = RateLimitSettings.from_config(api_config)
     api_key_settings = ApiKeySettings.from_config(api_config)
 
@@ -412,6 +415,15 @@ def create_app(
             max_traces=int(api_config.get("trace_store_max", 500)),
             observability_config_path=observability_config_path,
             store=_store,
+            max_window_seconds=float(
+                metrics_view_config.get("window_max_seconds", 604800)
+            ),
+            export_max_rows=int(metrics_view_config.get("export_max_rows", 1000)),
+            series_bucket_seconds=int(
+                metrics_view_config.get("series_bucket_seconds", 3600)
+            ),
+            series_max_points=int(metrics_view_config.get("series_max_points", 240)),
+            series_max_models=int(metrics_view_config.get("series_max_models", 50)),
         )
         try:
             application.state.repositories = build_repositories(
