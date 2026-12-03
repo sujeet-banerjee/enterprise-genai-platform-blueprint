@@ -4053,6 +4053,12 @@ def _render_evidence_pack(
         st.code(markdown, language="markdown")
 
 
+def _clear_trace_lookup() -> None:
+    st.session_state.trace_request_id = ""
+    st.session_state.trace_compare_request_id = ""
+    st.session_state.last_trace_request_id = ""
+
+
 def screen_traces() -> None:
     st.subheader("Traces")
     st.caption(WIREFRAME_LOOKUP_SECTION)
@@ -4077,11 +4083,7 @@ def screen_traces() -> None:
     compare_autoload = bool(st.session_state.pop("trace_compare_autoload", False))
     lookup = lookup_col.button("Look up trace", key="trace_lookup")
     compare = compare_col.button("Compare requests", key="trace_compare")
-    if clear_col.button("Clear", key="trace_clear"):
-        st.session_state.trace_request_id = ""
-        st.session_state.trace_compare_request_id = ""
-        st.session_state.last_trace_request_id = ""
-        st.rerun()
+    clear_col.button("Clear", key="trace_clear", on_click=_clear_trace_lookup)
 
     primary_error = validate_request_id(request_id) if request_id else ""
     compare_error = validate_request_id(compare_request_id) if compare_request_id else ""
