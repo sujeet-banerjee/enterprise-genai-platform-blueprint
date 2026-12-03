@@ -406,6 +406,7 @@ class RAGPipeline:
             "reranking_enabled": self.reranker is not None,
             "llm_model": getattr(self.llm, "model_name", self.llm.__class__.__name__),
             "latency": latency_report,
+            "stages": tracker.get_stage_timeline(),
             "attribution": dict(getattr(tracker, "attribution", {}) or {}),
         }
         if getattr(tracker, "tenant", None) is not None:
@@ -850,6 +851,7 @@ class RAGPipeline:
             "retrieval_scores": final_scores,
             "token_budget": public_budget,
             "latency": latency_report,
+            "stages": tracker.get_stage_timeline(),
             "llm_model": self.llm.model_name,
             "failure_tags": list(tracker.failure_tags),
             "cache_hit": False,

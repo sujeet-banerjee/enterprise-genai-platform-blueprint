@@ -339,6 +339,27 @@ class AuditEventsResponse(BaseModel):
     request_id: Optional[str] = None
 
 
+class TraceStage(BaseModel):
+    """One executed pipeline stage in the trace timeline (issue #311)."""
+
+    name: str
+    start_ms: float = 0.0
+    duration_ms: float = 0.0
+    share_pct: float = 0.0
+    status: str = "success"
+    span_id: Optional[str] = None
+
+
+class TraceResponse(BaseModel):
+    """Redacted trace payload; extra historical fields are preserved."""
+
+    model_config = ConfigDict(extra="allow")
+
+    request_id: Optional[str] = None
+    status: Optional[str] = None
+    stages: List[TraceStage] = Field(default_factory=list)
+
+
 class AuditPurgeRequest(BaseModel):
     """Retention purge trigger (issue #55); ``now`` is epoch or ISO-8601."""
 

@@ -32,13 +32,39 @@ def register_audit_routes(
     def _audit(request: Request):
         return getattr(request.app.state, "audit", None)
 
-    def _error(request: Request, status: int, message: str, failure_type: str):
+    def _error(
+        request: Request,
+        status: int,
+        message: str,
+        failure_type: str,
+        tags: Optional[list] = None,
+    ):
         return JSONResponse(
             status_code=status,
             content=error_envelope(
-                message, failure_type, [], _request_id(request)
+                message, failure_type, list(tags or []), _request_id(request)
             ),
         )
+
+    def _tenant_scope(request: Request, requested: Optional[str]):
+        """Resolve the tenant filter for an audit read (issue #223/#311).
+
+        Mirrors the ops endpoints: when tenancy is enabled a caller can only
+        read its own tenant and asking for another tenant is a 403 envelope.
+        """
+        resolver = getattr(request.app.state, "tenants", None)
+        caller = getattr(request.state, "tenant_id", None)
+        if resolver is not None and getattr(resolver, "enabled", False):
+            if requested is not None and str(requested) != str(caller):
+                return None, _error(
+                    request,
+                    403,
+                    f"Tenant scope '{requested}' is not permitted.",
+                    FailureType.FORBIDDEN.value,
+                    ["forbidden_tenant_scope"],
+                )
+            return str(caller) if caller is not None else None, None
+        return (str(requested) if requested is not None else None), None
 
     def _window(
         request: Request, start: Optional[str], end: Optional[str]
@@ -165,6 +191,7 @@ def register_audit_routes(
         start: Optional[str] = None,
         end: Optional[str] = None,
         tenant: Optional[str] = None,
+        request_id: Optional[str] = None,
     ):
         audit = _audit(request)
         if audit is None:
@@ -175,20 +202,67 @@ def register_audit_routes(
         if isinstance(window, JSONResponse):
             return window
         since, until = window
-        events = audit.events(tenant=tenant, since=since, until=until)
+        scope, scope_error = _tenant_scope(request, tenant)
+        if scope_error is not None:
+            return scope_error
+        events = audit.events(tenant=scope, since=since, until=until)
+        history = getattr(request.app.state, "history", None)
+        trace = None
+        if request_id is not None:
+            events = [
+                event
+                for event in events
+                if str(event.get("request_id")) == str(request_id)
+            ]
+            if history is not None:
+                trace = history.trace(request_id, tenant=scope)
+            if not events and trace is None:
+                return _error(
+                    request,
+                    404,
+                    f"No audit evidence recorded for request_id '{request_id}'.",
+                    FailureType.UNKNOWN_FAILURE.value,
+                    ["evidence_not_found"],
+                )
         pipeline = getattr(request.app.state, "pipeline", None)
         context = {
             "config_revision": getattr(request.app.state, "config_revision", None),
             "components": describe_pipeline(pipeline),
         }
+        chain = audit.verify()
         pack = build_evidence_pack(
             events,
             start=since,
             end=until,
-            tenant=tenant,
-            chain=audit.verify(),
+            tenant=scope,
+            chain=chain,
             context=context,
         )
+        if request_id is not None:
+            sequences = [
+                int(event["sequence"])
+                for event in events
+                if isinstance(event.get("sequence"), (int, float))
+            ]
+            pack["request"] = {
+                "request_id": request_id,
+                "event_count": len(events),
+                "first_sequence": min(sequences) if sequences else None,
+                "last_sequence": max(sequences) if sequences else None,
+                # Hash-chain segment for the matching records only; metadata,
+                # never raw query/documents.
+                "chain_segment": [
+                    {
+                        "sequence": event.get("sequence"),
+                        "prev_hash": event.get("prev_hash"),
+                        "hash": event.get("hash"),
+                    }
+                    for event in events
+                ],
+                "verification": chain,
+                "config_revision": context["config_revision"],
+                "trace": trace,
+            }
         return JSONResponse(status_code=200, content=pack)
 
     @application.post("/v1/audit/purge")
