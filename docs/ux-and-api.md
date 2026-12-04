@@ -55,7 +55,7 @@ non-trivial consumer and living proof that the contract is sufficient.
 
 ## 4. Current state (shipped)
 
-- **HTTP surface** — 53 application routes (see §5) plus the generated `/docs`,
+- **HTTP surface** — 54 application routes (see §5) plus the generated `/docs`,
   `/redoc` and `/openapi.json`, all with typed response models where the payload is
   structured (`app/schemas.py`). Cross-cutting: `/v1` prefix, error
   envelope, `X-Request-ID` echo, optional config-driven API-key stub
@@ -159,6 +159,7 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 | 7 | `GET /v1/models`, `/v1/embedding-models` | Introspection | registry listings + active flags + active generation config |
 | 8 | `GET /v1/retrievers`, `/v1/rerankers`, `/v1/evaluators` | Introspection | providers, default retriever, effective similarity metric, enabled flags |
 | 9 | `GET /v1/guardrails` | Introspection | enabled/profile/providers + resolved input/output chains (previewable while disabled); per-section build errors reported, not raised |
+| 9a | `GET /v1/guardrails/decisions` | Observability | bounded, redacted per-decision history (`request_id`/`guardrail`/`decision`/`stage` plus `since`/`until`/`page`/`page_size` filters); labels/reason redacted; cache replays marked `replayed=true` and excluded from hit-rate totals (#313) |
 | 10 | `GET /v1/access` | Introspection | RBAC roles/personas, capabilities, request caps (config-driven, disabled by default); includes the caller's resolved tenant and `auth_method` (`anonymous`, `api_key`, `tenant_api_key`, or the IdP method) |
 | 10b | `GET /v1/tenants` | Introspection | tenant/workspace/app identity + per-tenant policy (budget cap, retrieval depth, model allow-list, overlays); caller's resolved tenant + all configured tenants (#48) |
 | 10c | `GET/POST/DELETE /scim/v2/Users` (`/scim/v2/Users/{user_id}`), `/scim/v2/Groups` (`/scim/v2/Groups/{group_id}`) | Provisioning | SCIM 2.0 user/group lifecycle; dedicated SCIM bearer token; group membership feeds IdP-group -> RBAC role mapping (#49) |

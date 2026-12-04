@@ -260,6 +260,11 @@ class MetricsViewConfig(_StrictModel):
     series_max_models: Optional[int] = Field(default=None, ge=1)
 
 
+class GuardrailHistoryConfig(_StrictModel):
+    max_decisions: Optional[int] = Field(default=None, ge=0)
+    page_size_max: Optional[int] = Field(default=None, ge=1)
+
+
 class ApiConfig(_StrictModel):
     require_api_key: Optional[bool] = None
     api_key: Optional[str] = None
@@ -273,6 +278,7 @@ class ApiConfig(_StrictModel):
     rate_limit: Optional[RateLimitConfig] = None
     operations: Optional[OperationsConfig] = None
     metrics: Optional[MetricsViewConfig] = None
+    guardrail_history: Optional[GuardrailHistoryConfig] = None
 
 
 # -- audit.yaml ----------------------------------------------------------
