@@ -320,6 +320,21 @@ and the degradation contract are documented in [layout-and-theme.md](layout-and-
 `tests/test_ui_theme.py`, `tests/test_ui_responsive.py` and
 `tests/test_ui_wireframe_255.py` cover the helpers and the app wiring.
 
+### Trust banners, actions and progress (#256)
+
+Approved wireframe 256 makes the cross-cutting trust contract explicit in the Appearance
+panel: `DEMO` marks local fixtures with no backend requests, `REDACTED` masks sensitive
+values, `READ-ONLY` points YAML at the source of truth, `SCOPED` limits results to the
+resolved tenant, and `ADMIN / DESTRUCTIVE` confirms before continuing. The same contract
+keeps one primary action per surface, quiet secondary actions, explicit
+`Cancel job`/`Apply what-if & run`/`Submit decision` hierarchy, and consequence-naming
+confirmation copy. Loading cues stay visible during refresh for query, batch, pipeline
+rebuild and evaluation jobs, using a deterministic fill when a percentage is known and a
+skeleton otherwise. `ui/trust_view.py` remains pure and HTTP-only; the app consumes it via
+`trust_banner_markdown`, `action_markdown`, `progress_markdown` and the wireframe summary
+from Appearance, while `tests/test_ui_trust_view.py` and `tests/test_ui_wireframe_256.py`
+guard the contract.
+
 ### Persistent workspace and shareable deep links (#151)
 
 `ui/workspace.py` is the pure, Streamlit-free state contract. A versioned workspace
@@ -474,6 +489,7 @@ Streamlit-free) and is covered by `tests/test_ui_dataset_studio.py`.
 | (wireframe implementation) | approved wireframe 253 Settings parity: `Illustrative mock-up - HTTP-only console` caption, redacted effective-config caption, compact models/retrieval/reranking/evaluation/guardrails/observability/cache cards, KPI summary, safe no-config empty state, `Raw (redacted)` advanced expander with masked secrets/env references, and `Illustrative wireframe - not a screenshot` footnote | #337 (`ui/wireframes-240-256`) |
 | (wireframe implementation) | approved wireframe 254 Feedback parity: `Illustrative mock-up - HTTP-only console` caption, privacy/redaction banner, Total/Flagged/Promoted/Open-flags KPIs, compact reason breakdown, status/reason-badged review table, JSON/CSV exports, selected-request card with Save/Promote/Open trace/Remove actions, redacted raw payload, safe empty state, and wireframe footnote | #338 (`ui/wireframes-240-256`) |
 | (wireframe implementation) | approved wireframe 255 Responsive density parity: global table-to-card degradation caption in Appearance, desktop contained-table/mobile one-column-card contract, no page-level horizontal scroll, compact operational density for Approvals/Audit/Traces/Admin, and `Illustrative wireframe - not a screenshot` footnote | #339 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 256 Trust banners, actions and progress parity: Appearance summary for demo/redacted/read-only/scoped/admin/destructive banners, primary/secondary/destructive action hierarchy with consequence-naming copy, and deterministic query/batch/rebuild/evaluation loading cues that stay visible during refresh, plus `Illustrative wireframe - not a screenshot` footnote | #340 (`ui/wireframes-240-256`) |
 
 The forward roadmap (horizons H0-H4, workstreams A-M) is tracked in
 [enterprise-roadmap.md](enterprise-roadmap.md) and the GitHub Project board. Async

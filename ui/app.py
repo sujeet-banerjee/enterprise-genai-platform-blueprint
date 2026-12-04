@@ -550,6 +550,7 @@ from ui.trust_view import (
     progress_model,
     trust_banner_markdown,
     trust_banner_model,
+    wireframe_trust_summary_markdown,
 )
 from ui.workspace import (
     MANAGED_PARAMS,
@@ -1191,6 +1192,7 @@ def _render_appearance_sidebar() -> None:
         )
         st.caption(f"Active: {resolve_theme(theme)} / {resolve_density(density)}")
         st.markdown(wireframe_summary_markdown(), unsafe_allow_html=True)
+        st.markdown(wireframe_trust_summary_markdown(), unsafe_allow_html=True)
 
 
 def _journey_completed() -> Dict[str, bool]:
