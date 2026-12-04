@@ -443,6 +443,18 @@ class ApprovalDecisionRequest(BaseModel):
     note: Optional[str] = None
 
 
+class ApprovalSLA(BaseModel):
+    due_at: Optional[float] = None
+    breached: bool = False
+    remaining_seconds: Optional[float] = None
+
+
+class ApprovalEvidence(BaseModel):
+    kind: Literal["trace_id", "audit_request", "run_id"]
+    ref: str
+    label: str
+
+
 class ApprovalRequestResponse(BaseModel):
     request_id: str
     action: str
@@ -459,6 +471,48 @@ class ApprovalRequestResponse(BaseModel):
     decided_at: Optional[float] = None
     decided_by: Optional[str] = None
     decision_note: Optional[str] = None
+    sla: ApprovalSLA = ApprovalSLA()
+    evidence: List[ApprovalEvidence] = []
+
+
+class ApprovalDecisionRecord(BaseModel):
+    request_id: str
+    decision: str
+    decided_by: Optional[str] = None
+    note: Optional[str] = None
+    decided_at: Optional[float] = None
+
+
+class ApprovalHistoryResponse(BaseModel):
+    request_id: str
+    count: int = 0
+    decisions: List[ApprovalDecisionRecord] = []
+
+
+class ApprovalBulkDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_ids: List[str] = Field(min_length=1)
+    decision: Literal["approved", "rejected"]
+    decided_by: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class ApprovalBulkDecisionResult(BaseModel):
+    request_id: str
+    status: str
+    applied: bool = False
+    failure_type: Optional[str] = None
+    message: Optional[str] = None
+
+
+class ApprovalBulkDecisionResponse(BaseModel):
+    decision: str
+    total: int = 0
+    applied: int = 0
+    skipped: int = 0
+    failed: int = 0
+    results: List[ApprovalBulkDecisionResult] = []
+    request_id: Optional[str] = None
 
 
 class ApprovalListResponse(BaseModel):

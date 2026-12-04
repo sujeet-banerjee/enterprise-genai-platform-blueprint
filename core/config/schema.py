@@ -275,6 +275,7 @@ class ApiConfig(_StrictModel):
     max_batch_size: Optional[int] = None
     batch_max_workers: Optional[int] = None
     approvals_page_size_max: Optional[int] = None
+    approvals_bulk_max: Optional[int] = None
     rate_limit: Optional[RateLimitConfig] = None
     operations: Optional[OperationsConfig] = None
     metrics: Optional[MetricsViewConfig] = None

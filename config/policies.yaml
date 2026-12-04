@@ -6,3 +6,7 @@ dry_run: false
 hitl:
   enabled: false
   require_approval_for: []
+  # Decision SLA in seconds (issue #314). ``GET /v1/approvals*`` returns
+  # ``sla.due_at`` / ``breached`` / ``remaining_seconds``; ``0`` disables SLA
+  # metadata. The in-process clock is injectable for deterministic tests.
+  sla_seconds: 86400
