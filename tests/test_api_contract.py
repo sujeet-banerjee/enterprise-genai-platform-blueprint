@@ -74,6 +74,8 @@ EXPECTED_PATHS = {
     "/v1/approvals",
     "/v1/approvals/{request_id}",
     "/v1/approvals/{request_id}/decision",
+    "/v1/approvals/{request_id}/history",
+    "/v1/approvals:bulk-decision",
     "/scim/v2/Users",
     "/scim/v2/Users/{user_id}",
     "/scim/v2/Groups",

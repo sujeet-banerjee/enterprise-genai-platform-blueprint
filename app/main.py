@@ -307,6 +307,7 @@ def create_app(
     max_batch_size = int(api_config.get("max_batch_size", 25))
     batch_max_workers = int(api_config.get("batch_max_workers", 4))
     approvals_page_size_max = int(api_config.get("approvals_page_size_max", 100))
+    approvals_bulk_max = int(api_config.get("approvals_bulk_max", 25))
     metrics_view_config = api_config.get("metrics") or {}
     if not isinstance(metrics_view_config, dict):
         metrics_view_config = {}
@@ -561,6 +562,7 @@ def create_app(
     application.state.auth_providers = auth_provider_registry
     application.state.access = access_controller
     application.state.approvals_page_size_max = approvals_page_size_max
+    application.state.approvals_bulk_max = approvals_bulk_max
     application.state.rate_limit = rate_limit_settings
     application.state.rate_limiter = RateLimiter(rate_limit_settings)
 
@@ -587,7 +589,11 @@ def create_app(
             return "rebuild"
         if path.startswith("/v1/admin/tenants/") and "/api-keys" in path:
             return "rebuild"
-        if path == "/v1/approvals" or path.startswith("/v1/approvals/"):
+        if (
+            path == "/v1/approvals"
+            or path.startswith("/v1/approvals/")
+            or path.startswith("/v1/approvals:")
+        ):
             return "approve"
         if path == "/v1/audit/purge":
             return "governance"
