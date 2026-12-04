@@ -157,6 +157,12 @@ class ApiClient:
     def operations(
         self,
         status: Optional[str] = None,
+        kind: Optional[str] = None,
+        sort_by: Optional[str] = None,
+        order: Optional[str] = None,
+        page: Optional[int] = None,
+        page_size: Optional[int] = None,
+        created_after: Optional[float] = None,
         recent_window_seconds: Optional[int] = None,
         limit: Optional[int] = None,
     ) -> ApiResult:
@@ -164,11 +170,31 @@ class ApiClient:
         params: Dict[str, Any] = {"mine": True}
         if status:
             params["status"] = status
+        if kind:
+            params["kind"] = kind
+        if sort_by:
+            params["sort_by"] = sort_by
+        if order:
+            params["order"] = order
+        if page is not None:
+            params["page"] = page
+        if page_size is not None:
+            params["page_size"] = page_size
+        if created_after is not None:
+            params["created_after"] = created_after
         if recent_window_seconds is not None:
             params["recent_window_seconds"] = recent_window_seconds
         if limit is not None:
             params["limit"] = limit
         return self.get("/v1/operations", params=params)
+
+    def operation_events(self, op_id: str) -> ApiResult:
+        """Read bounded lifecycle events for one owner-scoped operation."""
+        return self.get(f"/v1/operations/{op_id}:events")
+
+    def cancel_operation(self, op_id: str) -> ApiResult:
+        """Cancel a queued query operation; running/terminal operations return 409."""
+        return self.post(f"/v1/operations/{op_id}:cancel")
 
     # -- evaluation / experiments ----------------------------------------
 

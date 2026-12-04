@@ -188,6 +188,7 @@ from ui.components import (
     failure_alert_model,
     kpi_strip,
     kpi_strip_markdown,
+    redact_payload,
 )
 from ui.dataset_studio import (
     MAX_SAVED_DATASETS,
@@ -412,12 +413,24 @@ from ui.navigation import (
     role_label,
 )
 from ui.operations import (
+    DEFAULT_OPERATION_PAGE_SIZE,
+    OPERATION_KIND_OPTIONS,
+    OPERATION_PAGE_SIZES,
+    OPERATION_SORT_OPTIONS,
+    OPERATION_STATUS_OPTIONS,
     ensure_client_session,
+    format_operation_time,
     is_active_operation,
     normalize_operation,
+    operation_can_cancel,
+    operation_cancel_confirmation,
     operation_failure,
+    operation_list_params,
+    operation_page_model,
+    operation_progress_markdown,
     operation_result,
     operation_rows,
+    operation_timeline_markdown,
     operations_summary,
     operations_table_markdown,
     pending_operation_markdown,
@@ -791,17 +804,57 @@ def _render_async_operation(api: ApiClient) -> None:
 
 
 def _operations_panel_body(api: ApiClient) -> None:
-    result = api.operations(limit=50)
+    st.session_state.setdefault("ops_status", "all")
+    st.session_state.setdefault("ops_kind", "all")
+    st.session_state.setdefault("ops_sort", "Recently updated")
+    st.session_state.setdefault("ops_page_size", DEFAULT_OPERATION_PAGE_SIZE)
+    st.session_state.setdefault("ops_page", 1)
+    st.session_state.setdefault("ops_selected_id", "")
+
+    filter_cols = st.columns(2)
+    with filter_cols[0]:
+        st.selectbox("Status", list(OPERATION_STATUS_OPTIONS), key="ops_status")
+        st.selectbox("Kind", list(OPERATION_KIND_OPTIONS), key="ops_kind")
+    with filter_cols[1]:
+        st.selectbox("Sort", list(OPERATION_SORT_OPTIONS.keys()), key="ops_sort")
+        st.selectbox("Page size", list(OPERATION_PAGE_SIZES), key="ops_page_size")
+
+    params = operation_list_params(
+        status=st.session_state.get("ops_status"),
+        kind=st.session_state.get("ops_kind"),
+        sort_by=st.session_state.get("ops_sort"),
+        page=st.session_state.get("ops_page"),
+        page_size=st.session_state.get("ops_page_size"),
+    )
+    with st.spinner("Loading operations..."):
+        result = api.operations(
+            status=params.get("status"),
+            kind=params.get("kind"),
+            sort_by=params.get("sort_by"),
+            order=params.get("order"),
+            page=params.get("page"),
+            page_size=params.get("page_size"),
+        )
     if not result.ok:
-        code = getattr(result, "status_code", 0) or 0
-        failure_type = getattr(result, "failure_type", "") or "unavailable"
-        st.caption(f"Operations unavailable ({code or failure_type}).")
+        _failure_taxonomy(result)
+        st.caption("Operations could not be loaded.")
         return
-    operations = (result.data or {}).get("operations") or []
+
+    page = operation_page_model(result.data or {}, params.get("page"), params.get("page_size"))
+    operations = page["operations"]
     counts = operations_summary(operations)
+    page_count = (
+        max(1, ((page["total"] or 0) + page["page_size"] - 1) // page["page_size"])
+        if page["total"] is not None
+        else page["page"] + (1 if page["has_more"] else 0)
+    )
     st.caption(
         f"Operations: {counts['active']} active, {counts['completed']} completed, "
         f"{counts['failed']} failed, {counts['experiments']} experiments"
+    )
+    st.caption(
+        f"Page {page['page']} of {page_count} · showing {page['count']} "
+        f"of {page['total'] if page['total'] is not None else 'shown'}"
     )
     st.markdown(
         responsive_table_markdown(
@@ -811,6 +864,85 @@ def _operations_panel_body(api: ApiClient) -> None:
         ),
         unsafe_allow_html=True,
     )
+
+    nav_prev, nav_next = st.columns(2)
+    if nav_prev.button("Previous page", key="ops_prev", disabled=page["page"] <= 1):
+        st.session_state.ops_page = max(1, int(page["page"]) - 1)
+        st.rerun()
+    if nav_next.button(
+        "Next page",
+        key="ops_next",
+        disabled=not page["has_more"] and page["page"] >= page_count,
+    ):
+        st.session_state.ops_page = int(page["page"]) + 1
+        st.rerun()
+
+    if not operations:
+        st.info("No operations match the current filters.")
+        return
+
+    options = [
+        str(op.get("id") or op.get("request_id") or "")
+        for op in operations
+        if str(op.get("id") or op.get("request_id") or "")
+    ]
+    if st.session_state.get("ops_selected_id") not in options:
+        st.session_state.ops_selected_id = options[0]
+    selected_id = st.selectbox("Selected operation", options, key="ops_selected_id")
+    selected = normalize_operation(
+        next((op for op in operations if str(op.get("id") or op.get("request_id")) == selected_id), {})
+    )
+    st.markdown(operation_progress_markdown(selected), unsafe_allow_html=True)
+    st.caption(
+        f"Tenant: {selected.get('tenant') or '-'} · Owner: this session · "
+        f"Created: {format_operation_time(selected.get('created_at'))}"
+    )
+    if selected.get("request_id"):
+        _render_evidence_links(selected["request_id"], key_prefix=f"ops::{selected_id}")
+
+    if operation_can_cancel(selected):
+        with st.form(f"cancel_op::{selected_id}", clear_on_submit=False):
+            st.caption(operation_cancel_confirmation(selected))
+            confirmed = st.checkbox(
+                "I understand this cancels the queued operation.",
+                key=f"cancel_confirm::{selected_id}",
+            )
+            submitted = st.form_submit_button("Cancel queued operation", disabled=not confirmed)
+        if submitted and confirmed:
+            cancel = api.cancel_operation(selected_id)
+            if cancel.ok:
+                st.success("Cancellation requested.")
+                st.rerun()
+            else:
+                _failure_taxonomy(cancel)
+    elif selected.get("kind") == "experiment":
+        st.caption("Experiment operations are read-only here.")
+    elif selected.get("status") != "queued":
+        st.caption("Only queued query operations can be cancelled.")
+
+    events_result = api.operation_events(selected_id)
+    if events_result.ok:
+        events = (events_result.data or {}).get("events") or []
+        st.markdown("**Lifecycle timeline**")
+        st.markdown(operation_timeline_markdown(events), unsafe_allow_html=True)
+    else:
+        _failure_taxonomy(events_result)
+
+    result_payload = operation_result(selected)
+    if result_payload:
+        with st.expander("Result (redacted)", expanded=False):
+            st.markdown(
+                answer_card_markdown(
+                    str(result_payload.get("query") or "Async query result"),
+                    result_payload,
+                ),
+                unsafe_allow_html=True,
+            )
+            st.json(redact_payload(result_payload))
+    failure = operation_failure(selected)
+    if selected.get("status") == "failed" and any(failure.values()):
+        with st.expander("Failure details (redacted)", expanded=False):
+            st.json(redact_payload(failure))
 
 
 if hasattr(st, "fragment"):

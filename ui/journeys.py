@@ -711,6 +711,52 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             "count": 2,
             "request_id": DEMO_REQUEST_ID,
         }
+    if path.startswith("/v1/operations/") and path.endswith(":cancel"):
+        op_id = path.rsplit("/", 1)[-1].removesuffix(":cancel")
+        return {
+            "id": op_id,
+            "request_id": op_id,
+            "kind": "query",
+            "status": "cancelled",
+            "stage": "cancelled",
+            "created_at": DEMO_EPOCH,
+            "updated_at": DEMO_EPOCH + 2,
+            "finished_at": DEMO_EPOCH + 2,
+            "progress": {"stage": "cancelled", "message": "Cancelled by user"},
+            "tenant": DEMO_TENANT,
+            "workspace": DEMO_WORKSPACE,
+            "app": "console",
+            "result": None,
+            "error": None,
+            "failure_type": None,
+            "failure_tags": [],
+        }
+    if path.startswith("/v1/operations/") and path.endswith(":events"):
+        op_id = path.rsplit("/", 1)[-1].removesuffix(":events")
+        return {
+            "events": [
+                {
+                    "timestamp": DEMO_EPOCH,
+                    "status": "queued",
+                    "stage": "queued",
+                    "message": "Operation accepted",
+                    "request_id": op_id,
+                    "kind": "query",
+                    "tenant": DEMO_TENANT,
+                },
+                {
+                    "timestamp": DEMO_EPOCH + 1,
+                    "status": "running",
+                    "stage": "retrieval",
+                    "message": "Retrieving documents",
+                    "request_id": op_id,
+                    "kind": "query",
+                    "tenant": DEMO_TENANT,
+                },
+            ],
+            "count": 2,
+            "request_id": op_id,
+        }
     if path.startswith("/v1/operations/"):
         op_id = path.rsplit("/", 1)[-1]
         result = copy.deepcopy(DEMO_RESULT)
