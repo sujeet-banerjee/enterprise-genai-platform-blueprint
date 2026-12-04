@@ -577,6 +577,28 @@ def styles(
   border-radius: 999px;
   background: linear-gradient(90deg, var(--genai-border), var(--genai-surface), var(--genai-border));
 }}
+.genai-trust-wireframe-summary {{
+  padding: 0.6rem 0.75rem;
+  margin: 0.5rem 0 0;
+}}
+.genai-trust-wireframe-summary h4 {{
+  margin: 0 0 0.35rem;
+  font-size: 0.95rem;
+}}
+.genai-trust-wireframe-summary p {{
+  margin: 0 0 0.2rem;
+  font-size: var(--genai-font-caption);
+}}
+.genai-trust-wireframe-summary ul {{
+  margin: 0 0 0.4rem;
+  padding-left: 1.1rem;
+}}
+.genai-trust-wireframe-summary li {{
+  margin: 0 0 0.15rem;
+  font-size: var(--genai-font-caption);
+  line-height: 1.35;
+}}
+.genai-trust-wireframe-summary .genai-action {{ margin: 0; }}
 .genai-query-badges {{ display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.6rem; }}
 .genai-query-answer {{ white-space: pre-wrap; line-height: 1.5; }}
 .genai-query-failure {{ color: var(--genai-danger); font-weight: 600; }}
