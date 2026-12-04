@@ -14,6 +14,23 @@ from ui.theme import table_to_cards
 
 OPERATIONAL_SCREENS: Sequence[str] = ("approvals", "audit", "traces", "admin")
 
+WIREFRAME_TITLE = "Responsive density parity"
+WIREFRAME_BANNER = (
+    "Automatic table -> card degradation; every column and action remains available"
+)
+WIREFRAME_DESKTOP_TITLE = "Desktop 1280 px"
+WIREFRAME_MOBILE_TITLE = "Mobile 375 px / tablet 768 px"
+WIREFRAME_DESKTOP_HEADERS = "Request | State | Owner | SLA | Actions"
+WIREFRAME_DESKTOP_HINT = "Table shown with contained horizontal scrolling"
+WIREFRAME_MOBILE_HINT = "One-column cards; no page-level horizontal scroll"
+WIREFRAME_DENSITY_SECTION = "Compact operational density"
+WIREFRAME_DENSITY_SCREENS = "Approvals | Audit | Traces | Admin"
+WIREFRAME_DENSITY_HINT = (
+    "Tighter card padding and margins; labels, values, filters and action "
+    "buttons stay visible"
+)
+WIREFRAME_FOOTNOTE = "Illustrative wireframe - not a screenshot"
+
 
 def _slug(value: Optional[str]) -> str:
     return re.sub(r"[^a-z0-9]+", "-", (value or "").lower()).strip("-")
@@ -128,9 +145,37 @@ def responsive_table_markdown(
     )
 
 
+def wireframe_summary_markdown() -> str:
+    """Render the approved wireframe 255 responsive/density contract."""
+    return (
+        '<div class="genai-card genai-responsive-wireframe-summary">'
+        f"<h4>{escape(WIREFRAME_TITLE)}</h4>"
+        f"<p>{escape(WIREFRAME_BANNER)}</p>"
+        f"<p><strong>{escape(WIREFRAME_DENSITY_SECTION)}</strong> - "
+        f"{escape(WIREFRAME_DENSITY_SCREENS)}. {escape(WIREFRAME_DENSITY_HINT)}.</p>"
+        f'<p class="genai-muted">{escape(WIREFRAME_DESKTOP_TITLE)}: '
+        f"{escape(WIREFRAME_DESKTOP_HINT)}; {escape(WIREFRAME_MOBILE_TITLE)}: "
+        f"{escape(WIREFRAME_MOBILE_HINT)}.</p>"
+        f'<p class="genai-muted">{escape(WIREFRAME_FOOTNOTE)}</p>'
+        "</div>"
+    )
+
+
 __all__ = [
     "OPERATIONAL_SCREENS",
+    "WIREFRAME_BANNER",
+    "WIREFRAME_DENSITY_HINT",
+    "WIREFRAME_DENSITY_SCREENS",
+    "WIREFRAME_DENSITY_SECTION",
+    "WIREFRAME_DESKTOP_HEADERS",
+    "WIREFRAME_DESKTOP_HINT",
+    "WIREFRAME_DESKTOP_TITLE",
+    "WIREFRAME_FOOTNOTE",
+    "WIREFRAME_MOBILE_HINT",
+    "WIREFRAME_MOBILE_TITLE",
+    "WIREFRAME_TITLE",
     "compact_screen_class",
     "responsive_table_markdown",
     "responsive_table_view",
+    "wireframe_summary_markdown",
 ]

@@ -469,7 +469,7 @@ from ui.query_studio import (
     wireframe_comparison_rows,
     wireframe_trace_caption,
 )
-from ui.responsive import responsive_table_markdown
+from ui.responsive import responsive_table_markdown, wireframe_summary_markdown
 from ui.settings_view import (
     RAW_EXPANDER_LABEL,
     settings_view_models,
@@ -1190,6 +1190,7 @@ def _render_appearance_sidebar() -> None:
             help="Cards keep every column and action visible on narrow viewports.",
         )
         st.caption(f"Active: {resolve_theme(theme)} / {resolve_density(density)}")
+        st.markdown(wireframe_summary_markdown(), unsafe_allow_html=True)
 
 
 def _journey_completed() -> Dict[str, bool]:
