@@ -41,8 +41,10 @@ def _authorized(request: Request) -> bool:
     controller: Any = getattr(request.app.state, "access", None)
     if not isinstance(controller, AccessController):
         return True
-    return controller.has_capability(role, "rebuild") or controller.has_capability(
-        role, "admin"
+    return (
+        controller.has_capability(role, "rebuild")
+        or controller.has_capability(role, "admin")
+        or controller.has_capability(role, "api_key_manage")
     )
 
 

@@ -55,6 +55,7 @@ resistance to an adaptive attacker, and the tests are not an accreditation artif
 | Trace/audit/config redaction | Redaction on for traces; config secrets stripped | `test_redaction_config.py`, `test_api_introspection.py`, `test_security_qualification.py` | Custom configs can add unredacted free-text fields |
 | Immutable audit trail | Off (`config/audit.yaml` enabled: false) | `test_immutable_audit.py`, `test_audit_log.py` | In-memory by default; purge requires `governance` capability |
 | Admin/rebuild operations | Rebuild disabled; RBAC capability required | `test_pipeline_rebuild_api.py`, `test_security_qualification.py` | Governance override needs explicit per-request opt-in |
+| Admin RBAC role/user/superuser management | Capability-gated (`role_*`, `identity_*`, `tenant_admin`, `global_superuser`); tenant/org scoped; reserved roles immutable; last superuser protected | `test_admin_rbac.py`, `test_rbac_access_control.py` | Custom roles are operator-defined; assigning capabilities is still an administrative action (audited) |
 | Bounded input | `guardrails.max_query_chars: 8000`, batch caps, `api.rate_limit` token bucket + in-flight cap | `test_query_length_guard.py`, `test_batch_query_api.py`, `test_rate_limits.py` | Rate limits are process-local and off by default - #224 |
 
 ## Findings

@@ -2,13 +2,14 @@ import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 import yaml
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.admin_api import register_admin_routes
 from app.api_key_api import register_api_key_routes
 from app.approval_api import register_approval_routes
 from app.audit_api import register_audit_routes
@@ -46,6 +47,7 @@ from core.config.generation_config import GenerationConfig
 from core.repositories import build_repositories
 from core.services.access_control import AccessController
 from core.services.acl import AclSettings
+from core.services.admin import AdminService
 from core.services.api_keys import ApiKeyError, ApiKeySettings, TenantApiKeyService
 from core.services.attribution import (
     AttributionContext,
@@ -415,6 +417,7 @@ def create_app(
         application.state.operations_list_limit_max = int(
             ops_cfg.get("list_limit_max", 500)
         )
+        application.state.redactor = None
         application.state.history = RunHistory(
             max_runs=int(api_config.get("history_max_runs", 1000)),
             max_traces=int(api_config.get("trace_store_max", 500)),
@@ -434,6 +437,7 @@ def create_app(
                 guardrail_history_config.get("page_size_max", 100)
             ),
         )
+        application.state.redactor = application.state.history.redactor
         try:
             application.state.repositories = build_repositories(
                 config_path=str(persistence_config_path),
@@ -495,6 +499,16 @@ def create_app(
             _audit_store = None
         application.state.audit = AuditLogger.from_config(
             audit_config, redactor=application.state.history.redactor, store=_audit_store
+        )
+        application.state.admin = AdminService(
+            access_controller,
+            repositories=getattr(application.state, "repositories", None),
+            identity=identity_resolver,
+            tenancy=tenant_resolver,
+            audit=application.state.audit,
+            redactor=application.state.history.redactor,
+            superusers=access_config.get("superusers"),
+            organizations=access_config.get("organizations"),
         )
         repository_stores = list(
             getattr(getattr(application.state, "repositories", None), "stores", []) or []
@@ -568,7 +582,9 @@ def create_app(
     application.state.rate_limit = rate_limit_settings
     application.state.rate_limiter = RateLimiter(rate_limit_settings)
 
-    def _path_capability(path: str) -> Optional[str]:
+    def _path_capability(
+        path: str, method: str = "GET"
+    ) -> Optional[Union[str, Tuple[str, ...]]]:
         """Map a request path to the capability required to access it (issue #29).
 
         Returns ``None`` for public/unmapped paths (no capability required).
@@ -588,9 +604,23 @@ def create_app(
         if path == "/v1/pipeline:rebuild":
             return "rebuild"
         if path.startswith("/v1/admin/auth-providers"):
-            return "rebuild"
+            return ("rebuild", "auth_provider_manage")
         if path.startswith("/v1/admin/tenants/") and "/api-keys" in path:
-            return "rebuild"
+            return ("rebuild", "api_key_manage")
+        if path == "/v1/admin/roles":
+            return "role_read" if method in ("GET", "HEAD") else "role_write"
+        if path == "/v1/admin/superusers":
+            return "role_read" if method in ("GET", "HEAD") else "global_superuser"
+        if path == "/v1/admin/organizations":
+            return "identity_read"
+        if path.startswith("/v1/admin/tenants/") and "/users/" in path and path.endswith("/roles"):
+            return "role_write"
+        if path.startswith("/v1/admin/tenants/") and "/users" in path:
+            return "identity_read" if method in ("GET", "HEAD") else "identity_write"
+        if path == "/v1/admin/users":
+            return "identity_read"
+        if path == "/v1/admin/tenants" or path.startswith("/v1/admin/tenants/"):
+            return "tenant_admin"
         if (
             path == "/v1/approvals"
             or path.startswith("/v1/approvals/")
@@ -872,19 +902,21 @@ def create_app(
         request.state.app = principal.app if principal else None
         request.state.identity_enabled = effective_identity_enabled
 
-        required = _path_capability(request.url.path)
+        required = _path_capability(request.url.path, request.method)
         effective_capabilities = list(getattr(request.state, "capabilities", []))
-        if required is not None and required not in effective_capabilities:
-            return JSONResponse(
-                status_code=403,
-                content=_error_envelope(
-                    f"Role '{role}' is not permitted to perform '{required}'.",
-                    FailureType.FORBIDDEN.value,
-                    [f"forbidden_{required}"],
-                    request_id,
-                ),
-                headers={"X-Request-ID": request_id},
-            )
+        if required is not None:
+            needed = (required,) if isinstance(required, str) else required
+            if not any(capability in effective_capabilities for capability in needed):
+                return JSONResponse(
+                    status_code=403,
+                    content=_error_envelope(
+                        f"Role '{role}' is not permitted to perform '{needed[0]}'.",
+                        FailureType.FORBIDDEN.value,
+                        [f"forbidden_{needed[0]}"],
+                        request_id,
+                    ),
+                    headers={"X-Request-ID": request_id},
+                )
 
         effective_scope, rate_key = resolve_rate_key(
             rate_limit_settings.scope,
@@ -1309,7 +1341,7 @@ def create_app(
     @application.get("/v1/admin/tenants", response_model=AdminTenantListResponse)
     def admin_tenants_list(request: Request):
         role = getattr(request.state, "role", access_controller.default_role)
-        if not access_controller.has_capability(role, "admin") and not access_controller.has_capability(role, "rebuild"):
+        if not access_controller.has_capability(role, "tenant_admin") and not access_controller.has_capability(role, "rebuild"):
             return JSONResponse(
                 status_code=403,
                 content=_error_envelope(
@@ -1335,7 +1367,7 @@ def create_app(
     @application.post("/v1/admin/tenants/{tenant_id}", response_model=AdminTenantListResponse)
     def admin_tenants_update(tenant_id: str, payload: TenantUpdateRequest, request: Request):
         role = getattr(request.state, "role", access_controller.default_role)
-        if not access_controller.has_capability(role, "admin") and not access_controller.has_capability(role, "rebuild"):
+        if not access_controller.has_capability(role, "tenant_admin") and not access_controller.has_capability(role, "rebuild"):
             return JSONResponse(
                 status_code=403,
                 content=_error_envelope(
@@ -1364,7 +1396,7 @@ def create_app(
     @application.get("/v1/admin/users", response_model=AdminUserListResponse)
     def admin_users_list(request: Request):
         role = getattr(request.state, "role", access_controller.default_role)
-        if not access_controller.has_capability(role, "admin") and not access_controller.has_capability(role, "rebuild"):
+        if not access_controller.has_capability(role, "identity_read") and not access_controller.has_capability(role, "rebuild"):
             return JSONResponse(
                 status_code=403,
                 content=_error_envelope(
@@ -1640,6 +1672,7 @@ def create_app(
     register_approval_routes(application, _error_envelope)
     register_auth_provider_routes(application, _error_envelope)
     register_api_key_routes(application, _error_envelope)
+    register_admin_routes(application, _error_envelope)
     register_scim_routes(application, _error_envelope)
 
     return application

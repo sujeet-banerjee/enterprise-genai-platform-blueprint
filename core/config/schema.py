@@ -340,11 +340,22 @@ class RoleEntry(_OpenModel):
     allowed_models: Optional[List[str]] = None
 
 
+class OrganizationEntry(_OpenModel):
+    id: Optional[str] = None
+    name: Optional[str] = None
+    tenant_ids: List[str] = Field(default_factory=list)
+    description: Optional[str] = None
+
+
 class AccessControlConfig(_StrictModel):
     enabled: Optional[bool] = None
     default_role: Optional[str] = None
     roles: Dict[str, RoleEntry] = Field(default_factory=dict)
     api_keys: Dict[str, str] = Field(default_factory=dict)
+    #: Seeded global superusers (subjects/emails). Env ``GENAI_SUPERUSERS``
+    #: (comma-separated) is additive (issue #301).
+    superusers: List[str] = Field(default_factory=list)
+    organizations: Dict[str, OrganizationEntry] = Field(default_factory=dict)
 
 
 # -- tenants.yaml --------------------------------------------------------
@@ -354,6 +365,7 @@ class TenantEntry(_OpenModel):
     workspace: Optional[str] = None
     app: Optional[str] = None
     cost_center: Optional[str] = None
+    organization_id: Optional[str] = None
     budget_cap_usd: Optional[float] = None
     top_k_max: Optional[int] = None
     allowed_models: Optional[List[str]] = None

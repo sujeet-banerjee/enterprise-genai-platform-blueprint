@@ -499,9 +499,11 @@ This is what makes the "add a component, change config, done" workflow possible.
 | `access_control.enabled` | composition root → `AccessController` | Enables RBAC/persona enforcement (roadmap #29; default off) |
 | `access_control.roles.<role>` | `AccessController` | Per-role capabilities + `top_k_max` / `allowed_models` caps |
 | `access_control.api_keys` | `AccessController` | API-key → role mapping |
+| `access_control.superusers` | `AdminService` | Global superuser subjects (issue #301); env `GENAI_SUPERUSERS` adds to the seeded set; the last one cannot be removed |
+| `access_control.organizations` | `AdminService` | Organization id/name/member tenants for org-scoped admin (issue #301) |
 | `tenants.enabled` | composition root → `TenantResolver` | Enables tenant/workspace isolation (roadmap #48; default off ⇒ implicit `default`) |
 | `tenants.default_tenant` | `TenantResolver` | Tenant assumed when no `X-Tenant-ID` header / key mapping applies |
-| `tenants.tenants.<id>` | `TenantResolver` | Workspace/app identity + `cost_center` + per-tenant `budget_cap_usd`, `top_k_max`, `allowed_models`, `overrides` |
+| `tenants.tenants.<id>` | `TenantResolver` | Workspace/app identity + `organization_id` + `cost_center` + per-tenant `budget_cap_usd`, `top_k_max`, `allowed_models`, `overrides` |
 | `tenants.api_keys` | `TenantResolver` | API-key → tenant mapping (binds service accounts when identity is enabled) |
 | `tenants.header_override.roles` / `.api_keys` | `TenantResolver` | Principals allowed to select a different tenant via `X-Tenant-ID`; empty ⇒ no cross-tenant selection (#223) |
 | `identity.enabled` | `IdentityResolver` | Enables OIDC bearer auth + SCIM (roadmap #49; default off ⇒ API-key stub) |
@@ -568,6 +570,26 @@ Direct `type: saml` is rejected; SAML must terminate at an OIDC bridge.
 `rebuild`/`admin` capability, and validation can be exercised with
 `POST /v1/admin/auth-providers/{provider_id}:test`. Secrets are stored as env
 aliases in the typed repository, never in plaintext or in API responses.
+
+**Admin RBAC (issue #301).** `core/services/admin.py::AdminService` backs the
+`/v1/admin/roles`, `/v1/admin/tenants/{tenant_id}/users`,
+`/v1/admin/superusers` and `/v1/admin/organizations` surface. Reserved
+hierarchy roles (`global_superuser`, `org_admin`, `tenant_admin`, `operator`,
+`viewer`) are immutable through the API; only custom roles can be created,
+patched or deleted. Role assignment is refused when the role outranks the actor
+or contains a capability the actor does not hold (`forbidden_role_escalation`,
+`forbidden_capability_grant`), tenant admins cannot cross tenants and org
+admins cannot cross organizations. `GET /v1/admin/roles` shows configured
+custom-role capabilities even while RBAC is disabled; access checks still use
+the disabled-mode all-capabilities behavior. Users, roles, superusers and
+organizations persist through the typed repository layer when
+`repositories.enabled` is set; role/user/superuser mutations emit redacted
+`admin` audit events. The shipped `admin` role carries the admin capabilities
+and `global_superuser`; `global_superuser` from `access_control.superusers` (or
+`GENAI_SUPERUSERS`) bypasses capability checks and is the only role allowed to
+merge the SCIM directory projection into the tenant user list or mutate the
+global SCIM directory; tenant admins manage tenant-local records without
+changing the shared directory.
 
 **Request attribution (roadmap #50).** `config/attribution.yaml` drives
 `core/services/attribution.py`. The API middleware resolves one

@@ -204,6 +204,7 @@ class ScimUser:
     active: bool = True
     external_id: Optional[str] = None
     display_name: Optional[str] = None
+    roles: List[str] = field(default_factory=list)
 
 
 class ScimDirectory:
@@ -227,13 +228,20 @@ class ScimDirectory:
         active: bool = True,
         external_id: Optional[str] = None,
         display_name: Optional[str] = None,
+        roles: Optional[Iterable[str]] = None,
     ) -> ScimUser:
+        existing = self._users.get(str(user_id))
         user = ScimUser(
             id=str(user_id),
             user_name=str(user_name),
             active=bool(active),
             external_id=str(external_id) if external_id else None,
             display_name=display_name,
+            roles=(
+                [str(role) for role in roles]
+                if roles is not None
+                else list(existing.roles if existing is not None else [])
+            ),
         )
         self._users[user.id] = user
         return user
@@ -246,6 +254,20 @@ class ScimDirectory:
 
     def users(self) -> List[ScimUser]:
         return list(self._users.values())
+
+    def set_user_roles(self, user_id: str, roles: Iterable[str]) -> bool:
+        user = self._users.get(str(user_id))
+        if user is None:
+            return False
+        user.roles = [str(role) for role in roles]
+        return True
+
+    def roles_for(self, identity: str) -> List[str]:
+        ids = self._identifiers(identity)
+        for user in self.users():
+            if user.id in ids:
+                return list(user.roles)
+        return []
 
     # -- groups -----------------------------------------------------------
     def upsert_group(
@@ -360,8 +382,15 @@ class IdentityResolver:
         return sorted(combined)
 
     def role_for(
-        self, groups: Sequence[str], claimed_role: Optional[str] = None
+        self,
+        groups: Sequence[str],
+        claimed_role: Optional[str] = None,
+        subject: Optional[str] = None,
     ) -> str:
+        if subject:
+            for assigned in self.directory.roles_for(subject):
+                if assigned in self.access.roles or self.access.is_builtin_role(assigned):
+                    return str(assigned)
         for group in groups:
             mapped = self.group_role_map.get(str(group))
             if mapped:
@@ -380,7 +409,9 @@ class IdentityResolver:
             )
         groups = self.groups_for_claims(claims)
         claimed_role = claim_value(claims, self.role_claim)
-        role = self.role_for(groups, str(claimed_role) if claimed_role else None)
+        role = self.role_for(
+            groups, str(claimed_role) if claimed_role else None, subject=subject
+        )
         tenant = claim_value(claims, self.tenant_claim)
         workspace = claim_value(claims, self.workspace_claim)
         app = claim_value(claims, self.app_claim)
