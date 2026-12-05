@@ -60,6 +60,10 @@ approvals_page_size_max: 100
 # Larger lists are rejected with a 400 ``approval_invalid`` envelope.
 approvals_bulk_max: 25
 
+# Upper bound for ``GET /v1/audit/export`` rows (issue #315). Both JSON and
+# CSV exports keep only the newest rows within this cap.
+audit_export_max_rows: 1000
+
 # Async operations (issue #279). Disabled=false keeps async endpoints available
 # with bounded in-memory execution; BaseStore persistence is honored when
 # configured. Sync query endpoints remain unchanged.

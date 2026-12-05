@@ -407,6 +407,35 @@ class AuditEventsResponse(BaseModel):
     request_id: Optional[str] = None
 
 
+class AuditChainSegment(BaseModel):
+    sequence: Optional[int] = None
+    prev_hash: Optional[str] = None
+    hash: Optional[str] = None
+
+
+class AuditEvidenceRequest(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    request_id: str
+    event_count: int = 0
+    first_sequence: Optional[int] = None
+    last_sequence: Optional[int] = None
+    chain_segment: List[AuditChainSegment] = Field(default_factory=list)
+    verification: Dict[str, Any] = Field(default_factory=dict)
+    config_revision: Optional[Any] = None
+    trace: Dict[str, Any] = Field(default_factory=dict)
+    summary: Dict[str, Any] = Field(default_factory=dict)
+
+
+class AuditEvidenceResponse(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    schema_version: int = 1
+    request: Optional[AuditEvidenceRequest] = None
+    chain: Dict[str, Any] = Field(default_factory=dict)
+    request_id: Optional[str] = None
+
+
 class TraceStage(BaseModel):
     """One executed pipeline stage in the trace timeline (issue #311)."""
 

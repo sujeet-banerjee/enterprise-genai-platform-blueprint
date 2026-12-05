@@ -336,16 +336,24 @@ def test_audit_events_carry_tenant_and_filter(tmp_path):
     pipeline = _CapturingPipeline()
     with _client(tmp_path, pipeline) as client:
         client.post("/v1/query", json={"query": "q"}, headers={"X-Tenant-ID": "acme"})
-        events = client.get("/v1/audit?tenant=acme").json()["events"]
+        events = client.get(
+            "/v1/audit?tenant=acme", headers={"X-Tenant-ID": "acme"}
+        ).json()["events"]
         assert events == []  # successful, governance-neutral query -> no decision event
 
         # A budget denial is a governance decision and is attributed.
         pipeline.cost = 10.0
         client.post("/v1/query", json={"query": "q1"}, headers={"X-Tenant-ID": "acme"})
         client.post("/v1/query", json={"query": "q2"}, headers={"X-Tenant-ID": "acme"})
-        denied = client.get("/v1/audit?tenant=acme").json()["events"]
+        denied = client.get(
+            "/v1/audit?tenant=acme", headers={"X-Tenant-ID": "acme"}
+        ).json()["events"]
         assert denied and all(event["tenant"] == "acme" for event in denied)
-        assert client.get("/v1/audit?tenant=beta").json()["events"] == []
+        forbidden = client.get(
+            "/v1/audit?tenant=beta", headers={"X-Tenant-ID": "acme"}
+        )
+        assert forbidden.status_code == 403
+        assert "forbidden_tenant_scope" in forbidden.json()["failure_tags"]
 
 
 def test_default_mode_is_unchanged(tmp_path):

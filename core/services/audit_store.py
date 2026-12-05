@@ -82,8 +82,11 @@ def _matches(
     outcome: Optional[str],
     since: Optional[float],
     until: Optional[float],
+    request_id: Optional[str] = None,
 ) -> bool:
     if event_type is not None and record.get("event_type") != event_type:
+        return False
+    if request_id is not None and str(record.get("request_id")) != str(request_id):
         return False
     if tenant is not None and record.get("tenant") != str(tenant):
         return False
@@ -215,13 +218,14 @@ class ImmutableAuditStore:
         outcome: Optional[str] = None,
         since: Optional[float] = None,
         until: Optional[float] = None,
+        request_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         with self._lock:
             items = [dict(record) for record in self._records]
         items = [
             item
             for item in items
-            if _matches(item, tenant, event_type, outcome, since, until)
+            if _matches(item, tenant, event_type, outcome, since, until, request_id)
         ]
         if limit is not None:
             items = items[-int(limit):]
@@ -416,6 +420,7 @@ class RegionalAuditStore:
         outcome: Optional[str] = None,
         since: Optional[float] = None,
         until: Optional[float] = None,
+        request_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         merged: List[Dict[str, Any]] = []
         for store in self.stores.values():
@@ -426,6 +431,7 @@ class RegionalAuditStore:
                     outcome=outcome,
                     since=since,
                     until=until,
+                    request_id=request_id,
                 )
             )
         merged.sort(key=lambda item: (float(item.get("timestamp") or 0.0), item.get("sequence", 0)))

@@ -120,16 +120,22 @@ class AuditLogger:
         outcome: Optional[str] = None,
         since: Optional[float] = None,
         until: Optional[float] = None,
+        request_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         if self._sink is not None:
-            return self._sink.events(
-                limit=limit,
-                tenant=tenant,
-                event_type=event_type,
-                outcome=outcome,
-                since=since,
-                until=until,
-            )
+            try:
+                return self._sink.events(
+                    limit=limit,
+                    tenant=tenant,
+                    event_type=event_type,
+                    outcome=outcome,
+                    since=since,
+                    until=until,
+                    request_id=request_id,
+                )
+            except TypeError as exc:
+                if request_id is None or "request_id" not in str(exc):
+                    raise
         items = []
         if self._store is not None:
             try:
@@ -145,6 +151,10 @@ class AuditLogger:
             items = [item for item in items if item.get("tenant") == str(tenant)]
         if outcome is not None:
             items = [item for item in items if item.get("outcome") == outcome]
+        if request_id is not None:
+            items = [
+                item for item in items if str(item.get("request_id")) == str(request_id)
+            ]
         if since is not None:
             items = [item for item in items if float(item.get("timestamp") or 0.0) >= since]
         if until is not None:
