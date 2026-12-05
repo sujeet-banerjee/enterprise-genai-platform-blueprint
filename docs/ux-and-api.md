@@ -185,9 +185,9 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 | 17a | `GET /v1/metrics/models` | Observability | bounded per-model cost/latency totals plus time-bucket series (`bucket_seconds`, `max_points`; caps from `api.metrics`) (#312) |
 | 17b | `GET /v1/governance/export.csv` | Governance | redacted, formula-safe CSV of the filtered run window (bounded by `api.metrics.export_max_rows`) (#312) |
 | 18 | `GET /metrics` | Ops | Prometheus exposition of the same run counters (optional extra) |
-| 19 | `GET /v1/audit` | Governance | audit events with `limit`/`event_type` filters; redacted | `AuditEventsResponse` | `audit` |
-| 20 | `GET /v1/audit/evidence` | Governance | evidence pack for a time window (`start`/`end`/`tenant`); optional `request_id` adds chain segment, verification, config revision and the redacted trace (`evidence_not_found` 404) | `EvidencePack` | `audit` |
-| 21 | `GET /v1/audit/export` | Governance | download filtered events as attachment | JSON/attachment | `audit` |
+| 19 | `GET /v1/audit` | Governance | audit events with `limit`/`event_type`/`request_id`/`tenant`/`outcome`/`since`/`until` filters; tenant scoped and redacted (#315) | `AuditEventsResponse` | `audit` |
+| 20 | `GET /v1/audit/evidence` | Governance | evidence pack for a time window (`start`/`end`/`tenant`); optional `request_id` adds chain segment, verification, config revision, curated request summary and redacted trace metadata (`evidence_not_found` 404) (#311/#315) | `AuditEvidenceResponse` | `audit` |
+| 21 | `GET /v1/audit/export` | Governance | download filtered events as JSON or `format=csv` (redacted, formula-safe, bounded by `api.audit_export_max_rows`) (#315) | JSON/CSV attachment | `audit` |
 | 22 | `GET /v1/audit/verify` | Governance | verify immutable hash chain (`region`) | `VerifyResult` | `audit` |
 | 23 | `POST /v1/audit/purge` | Governance | retention purge exporting before deletion | `PurgeResult` | `governance` |
 | 20 | `GET /docs`, `GET /redoc`, `GET /openapi.json` | Docs | generated from the Pydantic models |

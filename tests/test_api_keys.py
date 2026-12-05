@@ -373,8 +373,8 @@ def test_api_lifecycle_rotate_revoke_and_audit(
 
         audit = client.get(
             "/v1/audit",
-            params={"event_type": "api_key"},
-            headers={"X-API-Key": "admin-key"},
+            params={"event_type": "api_key", "tenant": "tenant-a"},
+            headers={"X-API-Key": "admin-key", "X-Tenant-ID": "tenant-a"},
         )
         assert audit.status_code == 200
         actions = [event["action"] for event in audit.json()["events"]]

@@ -308,6 +308,7 @@ def create_app(
     batch_max_workers = int(api_config.get("batch_max_workers", 4))
     approvals_page_size_max = int(api_config.get("approvals_page_size_max", 100))
     approvals_bulk_max = int(api_config.get("approvals_bulk_max", 25))
+    audit_export_max_rows = int(api_config.get("audit_export_max_rows", 1000))
     metrics_view_config = api_config.get("metrics") or {}
     if not isinstance(metrics_view_config, dict):
         metrics_view_config = {}
@@ -563,6 +564,7 @@ def create_app(
     application.state.access = access_controller
     application.state.approvals_page_size_max = approvals_page_size_max
     application.state.approvals_bulk_max = approvals_bulk_max
+    application.state.audit_export_max_rows = audit_export_max_rows
     application.state.rate_limit = rate_limit_settings
     application.state.rate_limiter = RateLimiter(rate_limit_settings)
 
