@@ -579,14 +579,8 @@ class RepositoryScimDirectory(ScimDirectory):
         external_id: Optional[str] = None,
         display_name: Optional[str] = None,
         token: Optional[str] = None,
+        roles: Optional[Iterable[str]] = None,
     ) -> ScimUser:
-        user = ScimUser(
-            id=str(user_id),
-            user_name=str(user_name),
-            active=bool(active),
-            external_id=str(external_id) if external_id else None,
-            display_name=display_name,
-        )
         if self._users_repo is None:
             return super().upsert_user(
                 user_id,
@@ -594,9 +588,23 @@ class RepositoryScimDirectory(ScimDirectory):
                 active=active,
                 external_id=external_id,
                 display_name=display_name,
+                roles=roles,
             )
-        existing = self._users_repo.get(user.id) or {}
-        old_digests = _as_list((existing.get("data") or {}).get("token_digests"))
+        existing = self._users_repo.get(str(user_id)) or {}
+        existing_data = existing.get("data") or {}
+        old_digests = _as_list(existing_data.get("token_digests"))
+        user = ScimUser(
+            id=str(user_id),
+            user_name=str(user_name),
+            active=bool(active),
+            external_id=str(external_id) if external_id else None,
+            display_name=display_name,
+            roles=(
+                [str(role) for role in roles]
+                if roles is not None
+                else _as_list(existing_data.get("roles"))
+            ),
+        )
         digests: List[str] = []
         if token:
             digest = self._digest(token)
@@ -610,6 +618,7 @@ class RepositoryScimDirectory(ScimDirectory):
                 "external_id": user.external_id,
                 "display_name": user.display_name,
                 "token_digests": digests,
+                "roles": list(user.roles),
             },
         )
         self._drop_tokens([item for item in old_digests if item not in digests])
@@ -636,6 +645,7 @@ class RepositoryScimDirectory(ScimDirectory):
             active=bool(data.get("active", True)),
             external_id=data.get("external_id"),
             display_name=data.get("display_name"),
+            roles=_as_list(data.get("roles")),
         )
 
     def users(self) -> List[ScimUser]:
@@ -651,9 +661,25 @@ class RepositoryScimDirectory(ScimDirectory):
                     active=bool(data.get("active", True)),
                     external_id=data.get("external_id"),
                     display_name=data.get("display_name"),
+                    roles=_as_list(data.get("roles")),
                 )
             )
         return result
+
+    def set_user_roles(self, user_id: str, roles: Iterable[str]) -> bool:
+        if self._users_repo is None:
+            return super().set_user_roles(user_id, roles)
+        user = self.get_user(str(user_id))
+        if user is None:
+            return False
+        return self.upsert_user(
+            user.id,
+            user.user_name,
+            active=user.active,
+            external_id=user.external_id,
+            display_name=user.display_name,
+            roles=roles,
+        ) is not None
 
     def authenticate_token(self, token: str) -> Optional[ScimUser]:
         if not token or self._providers_repo is None:

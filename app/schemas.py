@@ -746,3 +746,102 @@ class ApiKeyMutationResponse(BaseModel):
     key: ApiKeyInfo
     api_key: Optional[str] = None
     request_id: Optional[str] = None
+
+
+class RoleInfo(BaseModel):
+    role: str
+    capabilities: List[str] = []
+    top_k_max: Optional[int] = None
+    allowed_models: Optional[List[str]] = None
+    builtin: bool = False
+
+
+class RolesResponse(BaseModel):
+    enabled: bool = False
+    roles: List[RoleInfo] = []
+    request_id: Optional[str] = None
+
+
+class RoleResponse(BaseModel):
+    role: RoleInfo
+    request_id: Optional[str] = None
+
+
+class RoleUpsertRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    capabilities: List[str] = []
+    top_k_max: Optional[int] = None
+    allowed_models: Optional[List[str]] = None
+
+
+class AdminUserRecord(BaseModel):
+    tenant: str = "default"
+    user_id: str
+    user_name: str
+    display_name: Optional[str] = None
+    active: bool = True
+    roles: List[str] = []
+    groups: List[str] = []
+    organization_id: Optional[str] = None
+
+
+class AdminUsersResponse(BaseModel):
+    enabled: bool = False
+    tenant: str = "default"
+    users: List[AdminUserRecord] = []
+    request_id: Optional[str] = None
+
+
+class AdminUserCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str
+    user_name: Optional[str] = None
+    display_name: Optional[str] = None
+    active: bool = True
+    roles: List[str] = []
+    groups: List[str] = []
+
+
+class UserRolesRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    roles: List[str]
+    groups: Optional[List[str]] = None
+
+
+class SuperuserInfo(BaseModel):
+    subject: str
+    seeded: bool = False
+
+
+class SuperusersResponse(BaseModel):
+    enabled: bool = False
+    superusers: List[SuperuserInfo] = []
+    request_id: Optional[str] = None
+
+
+class SuperuserCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    subject: str
+
+
+class OrganizationInfo(BaseModel):
+    id: str
+    name: str = ""
+    description: Optional[str] = None
+    tenant_ids: List[str] = []
+
+
+class OrganizationsResponse(BaseModel):
+    enabled: bool = False
+    organizations: List[OrganizationInfo] = []
+    request_id: Optional[str] = None
+
+
+class AdminMutationResponse(BaseModel):
+    ok: bool = True
+    request_id: Optional[str] = None

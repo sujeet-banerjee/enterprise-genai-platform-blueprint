@@ -165,7 +165,8 @@ the lifespan startup hook (not at import). Endpoints:
 - `GET/POST /v1/admin/tenants/{tenant_id}/api-keys`, `POST .../api-keys/{key_id}:rotate`, `DELETE .../api-keys/{key_id}` - per-tenant API-key lifecycle (`X-API-Key`); raw secrets are shown once, storage keeps an HMAC digest + visible prefix only (off by default; requires `rebuild`/`admin`)
 - `GET /v1/tenants` - resolved tenant/workspace/app identity and per-tenant policy
 - `GET /v1/attribution` - request/spend totals grouped by tenant/workspace/app/user/cost_center (`tenant`, `window_seconds`, `since`, `until`, `app`, `user`, `model` filters)
-- `GET /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}`, `GET /v1/admin/users` - tenant policy admin + identity directory (requires the `admin` or `rebuild` capability)
+- `GET /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}`, `GET /v1/admin/users` - tenant policy admin + identity directory (requires `tenant_admin`/`identity_read`, or `rebuild`)
+- `GET/POST/PATCH/DELETE /v1/admin/roles`, `GET/POST/DELETE /v1/admin/tenants/{tenant_id}/users`, `POST /v1/admin/tenants/{tenant_id}/users/{user_id}/roles`, `GET/POST/DELETE /v1/admin/superusers`, `GET /v1/admin/organizations` - organization/tenant-scoped RBAC administration with reserved-role, capability-escalation and last-superuser guards (requires `role_*`/`identity_*`/`tenant_admin`; #301)
 - Interactive docs at `/docs`
 
 Every response carries `request_id`, `error`, `failure_type` and `failure_tags`, and the
@@ -733,9 +734,20 @@ api_keys:
   "viewer-key": viewer
 ```
 Each request resolves its API key to a role; capabilities gate endpoints
-(e.g. `rebuild`, `audit`, `governance`), `top_k_max` caps retrieval depth for a
-persona, and `GET /v1/access` reports the caller's effective permissions. Off by
-default (all callers get every capability).
+(e.g. `rebuild`, `audit`, `governance`, `role_read`, `role_write`, `identity_read`,
+`identity_write`, `tenant_admin`, `global_superuser`), `top_k_max` caps retrieval
+depth for a persona, and `GET /v1/access` reports the caller's effective
+permissions. Off by default (all callers get every capability).
+
+With RBAC enabled, administer roles/users from the API:
+`GET/POST/PATCH/DELETE /v1/admin/roles` for custom roles,
+`GET/POST/DELETE /v1/admin/tenants/{tenant_id}/users` plus
+`POST .../users/{user_id}/roles` for tenant-scoped users, and
+`GET/POST/DELETE /v1/admin/superusers` for global superusers. `GET
+/v1/admin/organizations` summarizes organization membership. Reserved roles are
+immutable, capability escalation is rejected, and the last superuser cannot be
+removed; mutations are audited. Seed superusers through
+`access_control.superusers` or `GENAI_SUPERUSERS` (comma-separated).
 
 **Enable SSO (OIDC) + SCIM provisioning** - edit `config/identity.yaml`:
 
