@@ -36,8 +36,8 @@ WIREFRAME_TEMPLATE_HINT = "Templates: RAG basics | Grounding check | Guardrail p
 WIREFRAME_RECENT_RUNS_HINT = "Recent runs: same query before -> compare with last run"
 WIREFRAME_TOTAL_LABEL = "Total"
 WIREFRAME_RERANK_HELP = (
-    "Per-request rerank override requires the query API contract (#310); "
-    "the pipeline default is still used."
+    "Per-request rerank override and run flagging are sent with each query (#310); "
+    "choose Auto to use the pipeline default."
 )
 WIREFRAME_RESULT_ACTIONS = ("Open trace", "Flag run")
 WIREFRAME_QUERY_FOOTNOTE = (
@@ -568,7 +568,32 @@ def result_badges(item: Mapping[str, Any]) -> List[Dict[str, Any]]:
         guardrails = badge_model("redacted", f"{redacts} redaction(s)")
     else:
         guardrails = badge_model("neutral", "No guardrail hits")
-    return [outcome, cache, guardrails]
+    badges = [outcome, cache, guardrails]
+    badges.append(rerank_badge(item))
+    if item.get("flagged"):
+        badges.append(badge_model("warning", "Flagged for review"))
+    return badges
+
+
+def rerank_badge(item: Mapping[str, Any]) -> Dict[str, Any]:
+    """Badge for the applied/overridden rerank state (#310)."""
+    override = item.get("rerank_override")
+    applied = item.get("rerank_applied")
+    if override is True or (override is None and applied is True):
+        return badge_model("success", "Rerank on")
+    if override is False or applied is False:
+        return badge_model("neutral", "Rerank off")
+    return badge_model("neutral", "Rerank default")
+
+
+def rerank_label(item: Mapping[str, Any]) -> str:
+    """Plain-language rerank state for the summary rows."""
+    override = item.get("rerank_override")
+    if override is True:
+        return "on (override)"
+    if override is False:
+        return "off (override)"
+    return "on (default)" if item.get("rerank_applied") else "off (default)"
 
 
 def _badges_html(badges: Sequence[Mapping[str, Any]]) -> str:
@@ -586,7 +611,16 @@ def answer_card_markdown(query: str, item: Mapping[str, Any]) -> str:
         {"label": "Latency", "value": format_duration_ms(latency.get("total_ms")), "sensitive": False},
         {"label": "Cost", "value": format_cost_usd(cost.get("estimated_cost_usd")), "sensitive": False},
         {"label": "Documents", "value": format_count(len(docs)), "sensitive": False},
+        {"label": "Rerank", "value": rerank_label(item), "sensitive": False},
     ]
+    if item.get("flagged"):
+        summary.append(
+            {
+                "label": "Flagged run",
+                "value": str(item.get("request_id") or "-"),
+                "sensitive": False,
+            }
+        )
     if failure:
         detail = (
             f'<div class="genai-query-failure">{escape(str(item.get("error") or "request failed"))}</div>'

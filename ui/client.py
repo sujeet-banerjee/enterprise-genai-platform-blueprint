@@ -132,16 +132,38 @@ class ApiClient:
 
     # -- query ------------------------------------------------------------
 
-    def query(self, query: str, top_k: Optional[int] = None, include_trace: bool = True) -> ApiResult:
+    def query(
+        self,
+        query: str,
+        top_k: Optional[int] = None,
+        include_trace: bool = True,
+        rerank: Optional[bool] = None,
+        flag_run: bool = False,
+    ) -> ApiResult:
         payload: Dict[str, Any] = {"query": query, "include_trace": include_trace}
         if top_k is not None:
             payload["top_k"] = top_k
+        if rerank is not None:
+            payload["rerank"] = rerank
+        if flag_run:
+            payload["flag_run"] = True
         return self.post("/v1/query", payload)
 
-    def batch_query(self, queries: List[str], top_k: Optional[int] = None, include_trace: bool = True) -> ApiResult:
+    def batch_query(
+        self,
+        queries: List[str],
+        top_k: Optional[int] = None,
+        include_trace: bool = True,
+        rerank: Optional[bool] = None,
+        flag_run: bool = False,
+    ) -> ApiResult:
         payload: Dict[str, Any] = {"queries": queries, "include_trace": include_trace}
         if top_k is not None:
             payload["top_k"] = top_k
+        if rerank is not None:
+            payload["rerank"] = rerank
+        if flag_run:
+            payload["flag_run"] = True
         return self.post("/v1/query:batch", payload)
 
     def submit_query_operation(
@@ -149,11 +171,17 @@ class ApiClient:
         query: str,
         top_k: Optional[int] = None,
         include_trace: bool = True,
+        rerank: Optional[bool] = None,
+        flag_run: bool = False,
     ) -> ApiResult:
         """Submit a long-running query and receive an immediate operation id (#279)."""
         payload: Dict[str, Any] = {"query": query, "include_trace": include_trace}
         if top_k is not None:
             payload["top_k"] = top_k
+        if rerank is not None:
+            payload["rerank"] = rerank
+        if flag_run:
+            payload["flag_run"] = True
         return self.post("/v1/operations/query", payload)
 
     def operation(self, op_id: str) -> ApiResult:

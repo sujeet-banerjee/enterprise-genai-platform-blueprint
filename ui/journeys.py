@@ -776,6 +776,8 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             "failure_tags": [],
         }
     if path == "/v1/query" or path == "/v1/query:batch":
+        rerank = payload.get("rerank")
+        flagged = bool(payload.get("flag_run"))
         if path == "/v1/query:batch":
             queries = list(payload.get("queries") or [DEMO_QUERY])
             results = []
@@ -783,6 +785,9 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
                 item = copy.deepcopy(DEMO_RESULT)
                 item["request_id"] = f"demo-batch-{index:04d}"
                 item["query"] = query
+                item["rerank_override"] = rerank
+                item["rerank_applied"] = bool(rerank) if rerank is not None else False
+                item["flagged"] = flagged
                 results.append(item)
             return {
                 "results": results,
@@ -795,7 +800,11 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
                     "total_latency_ms": 842.0 * len(results),
                 },
             }
-        return copy.deepcopy(DEMO_RESULT)
+        item = copy.deepcopy(DEMO_RESULT)
+        item["rerank_override"] = rerank
+        item["rerank_applied"] = bool(rerank) if rerank is not None else False
+        item["flagged"] = flagged
+        return item
     if path == "/v1/evaluate":
         return {
             "evaluator": "semantic",

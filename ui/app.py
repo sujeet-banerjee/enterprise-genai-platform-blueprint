@@ -1938,6 +1938,19 @@ def screen_query_studio() -> None:
         disabled=use_batch,
         help="Long-running queries are submitted to /v1/operations/query and polled in place.",
     )
+    rerank_choice = st.radio(
+        "Rerank override",
+        ("Auto", "Force on", "Force off"),
+        key="qs_rerank",
+        horizontal=True,
+        help="Override reranking.enabled for this request (#310).",
+    )
+    flag_run = st.checkbox(
+        "Flag this run for review",
+        key="qs_flag_run",
+        help="Persist metadata-only evidence for later review (#310).",
+    )
+    rerank_override = {"Auto": None, "Force on": True, "Force off": False}[rerank_choice]
     st.markdown(
         query_controls_markdown(int(top_k or 3), include_trace, use_batch),
         unsafe_allow_html=True,
@@ -1953,7 +1966,13 @@ def screen_query_studio() -> None:
             queries = [line.strip() for line in query.splitlines() if line.strip()]
             batch_progress = _render_progress("batch", detail=f"{len(queries)} queries")
             with st.spinner(batch_progress["label"]):
-                result = api.batch_query(queries, top_k=top_k, include_trace=include_trace)
+                result = api.batch_query(
+                    queries,
+                    top_k=top_k,
+                    include_trace=include_trace,
+                    rerank=rerank_override,
+                    flag_run=flag_run,
+                )
             if require_ok(result):
                 just_ran = True
                 items = result.data.get("results") or []
@@ -1965,7 +1984,11 @@ def screen_query_studio() -> None:
                         _render_query_result(item, item.get("query") or query)
         elif async_mode:
             result = api.submit_query_operation(
-                query, top_k=top_k, include_trace=include_trace
+                query,
+                top_k=top_k,
+                include_trace=include_trace,
+                rerank=rerank_override,
+                flag_run=flag_run,
             )
             if require_ok(result):
                 operation = normalize_operation(result.data)
@@ -1980,7 +2003,13 @@ def screen_query_studio() -> None:
         else:
             query_progress = _render_progress("query")
             with st.spinner(query_progress["label"]):
-                result = api.query(query, top_k=top_k, include_trace=include_trace)
+                result = api.query(
+                    query,
+                    top_k=top_k,
+                    include_trace=include_trace,
+                    rerank=rerank_override,
+                    flag_run=flag_run,
+                )
             ok = require_ok(result)
             if result.data:
                 _record_query_run(query, int(top_k or 3), result.data, result.request_id or "")
@@ -2169,8 +2198,18 @@ def _render_query_result(item: Dict[str, Any], query: str = "") -> None:
             if trace_col.button("Open trace", key=f"qs_wire_trace::{request_id}"):
                 _open_evidence(TRACE_SCREEN, request_id)
             if flag_col.button("Flag run", key=f"qs_wire_flag::{request_id}"):
-                st.session_state.qs_flag_focus = request_id
-                st.rerun()
+                flag_query = query or item.get("query") or ""
+                override = item.get("rerank_override")
+                flag_result = client().query(
+                    flag_query,
+                    include_trace=True,
+                    rerank=override if isinstance(override, bool) else None,
+                    flag_run=True,
+                )
+                if require_ok(flag_result):
+                    st.session_state.qs_flag_focus = request_id
+                    st.success("Run flagged for review.")
+                    st.rerun()
             if audit_col.button("Open audit", key=f"qs_audit::{request_id}"):
                 _open_evidence(AUDIT_SCREEN, request_id)
             if gov_col.button("Open governance", key=f"qs_gov::{request_id}"):
