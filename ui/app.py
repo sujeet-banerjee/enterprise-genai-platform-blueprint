@@ -287,7 +287,6 @@ from ui.evidence import (
     AUDIT_SCREEN,
     GOVERNANCE_SCREEN,
     TRACE_SCREEN,
-    audit_events_for,
     build_evidence_pack,
     changed_rows,
     clean_request_id,
@@ -3835,26 +3834,27 @@ def screen_audit() -> None:
             "request_id filter (optional)", key="audit_request_id"
         )
 
-    result = api.audit(limit=int(limit), event_type=event_type or None)
+    rid = clean_request_id(request_filter)
+    if rid:
+        error = validate_request_id(rid)
+        if error:
+            st.warning(error)
+            rid = ""
+
+    result = api.audit(limit=int(limit), event_type=event_type or None, request_id=rid or None)
     if not require_ok(result):
         return
     data = result.data
     st.session_state.last_audit_at = "loaded"
 
     events = data.get("events") or []
-    rid = clean_request_id(request_filter)
     if rid:
-        error = validate_request_id(rid)
-        if error:
-            st.warning(error)
-        else:
-            events = audit_events_for(events, rid, limit=max(1, len(events)))
-            st.caption(
-                f"Showing {len(events)} event(s) for request_id={rid} "
-                "(client-side filter over the returned page)."
-            )
-            if events and st.button("Open trace for this request", key="audit_open_trace"):
-                _open_evidence(TRACE_SCREEN, rid)
+        st.caption(f"Showing {len(events)} event(s) for request_id={rid} (server-side filter).")
+        cols = st.columns(2)
+        if cols[0].button("Open trace for this request", key="audit_open_trace"):
+            _open_evidence(TRACE_SCREEN, rid)
+        if cols[1].button("Load evidence pack", key="audit_load_evidence"):
+            st.session_state["audit_evidence_request_id"] = rid
 
     view_data = dict(data)
     view_data["events"] = events
@@ -3877,21 +3877,35 @@ def screen_audit() -> None:
     if wireframe["has_events"]:
         export_c1, export_c2 = st.columns(2)
         with export_c1:
-            st.download_button(
-                "Download audit CSV",
-                data=view["export_csv"],
-                file_name=view["csv_filename"],
-                mime="text/csv",
-                key="audit_timeline_csv",
+            csv_res = api.audit_export(
+                request_id=rid or None, event_type=event_type or None, format="csv"
             )
+            if csv_res.ok:
+                st.download_button(
+                    "Download audit CSV",
+                    data=csv_res.data.get("raw", ""),
+                    file_name="audit-export.csv",
+                    mime="text/csv",
+                    key="audit_timeline_csv",
+                )
+            else:
+                st.caption("CSV export unavailable.")
+                show_error(csv_res)
         with export_c2:
-            st.download_button(
-                "Download audit JSON",
-                data=view["export_json"],
-                file_name=view["json_filename"],
-                mime="application/json",
-                key="audit_timeline_json",
+            json_res = api.audit_export(
+                request_id=rid or None, event_type=event_type or None, format="json"
             )
+            if json_res.ok:
+                st.download_button(
+                    "Download audit JSON",
+                    data=json.dumps(json_res.data, indent=2, default=str),
+                    file_name="audit-export.json",
+                    mime="application/json",
+                    key="audit_timeline_json",
+                )
+            else:
+                st.caption("JSON export unavailable.")
+                show_error(json_res)
     else:
         st.markdown(wireframe["empty_state_markdown"], unsafe_allow_html=True)
 
@@ -3911,6 +3925,13 @@ def screen_audit() -> None:
         st.markdown(wireframe["detail_markdown"], unsafe_allow_html=True)
     else:
         st.markdown(wireframe["empty_state_markdown"], unsafe_allow_html=True)
+
+    evidence_rid = clean_request_id(st.session_state.get("audit_evidence_request_id")) or rid
+    if evidence_rid:
+        with st.expander(f"Evidence pack for {evidence_rid}"):
+            ev = api.audit_evidence(request_id=evidence_rid)
+            if require_ok(ev):
+                st.json(redact_payload(ev.data))
     _render_saved_views("audit")
 
 

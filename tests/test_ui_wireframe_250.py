@@ -27,7 +27,7 @@ EVENT = {
 def test_wireframe_labels_match_approved_mockup() -> None:
     assert audit_view.WIREFRAME_MOCKUP_LABEL == "Illustrative mock-up"
     assert audit_view.WIREFRAME_FILTERS_SECTION == "Filters"
-    assert "request_id is a client-side" in audit_view.WIREFRAME_FILTERS_CAPTION
+    assert "request_id are applied server-side" in audit_view.WIREFRAME_FILTERS_CAPTION
     assert "#315" in audit_view.WIREFRAME_FILTERS_CAPTION
     assert audit_view.WIREFRAME_KPI_SECTION == "Summary KPIs"
     assert audit_view.WIREFRAME_EXPORT_SECTION == "Prominent metadata-only export"
@@ -150,7 +150,8 @@ def test_audit_screen_wires_wireframe_250_contract() -> None:
         'view["timeline_markdown"]',
         "audit_timeline_csv",
         "audit_timeline_json",
-        "audit_events_for(",
+        "audit_export(",
+        "audit_evidence(",
         "audit_request_id",
     ):
         assert token in body
