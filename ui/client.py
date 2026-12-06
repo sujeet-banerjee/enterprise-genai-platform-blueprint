@@ -251,14 +251,66 @@ class ApiClient:
     def metrics(self) -> ApiResult:
         return self.get("/v1/metrics")
 
-    def audit(self, limit: Optional[int] = None, event_type: Optional[str] = None) -> ApiResult:
-        """Read the (redacted) audit trail, optionally filtered (#28)."""
+    def audit(
+        self,
+        limit: Optional[int] = None,
+        event_type: Optional[str] = None,
+        request_id: Optional[str] = None,
+        tenant: Optional[str] = None,
+        outcome: Optional[str] = None,
+    ) -> ApiResult:
+        """Read the (redacted) audit trail, optionally filtered (#28/#315)."""
         params: Dict[str, Any] = {}
         if limit is not None:
             params["limit"] = limit
         if event_type:
             params["event_type"] = event_type
+        if request_id:
+            params["request_id"] = request_id
+        if tenant:
+            params["tenant"] = tenant
+        if outcome:
+            params["outcome"] = outcome
         return self.get("/v1/audit", params=params or None)
+
+    def audit_export(
+        self,
+        request_id: Optional[str] = None,
+        event_type: Optional[str] = None,
+        tenant: Optional[str] = None,
+        outcome: Optional[str] = None,
+        format: str = "csv",
+    ) -> ApiResult:
+        """Download server-side audit export (#315)."""
+        params: Dict[str, Any] = {"format": format}
+        if request_id:
+            params["request_id"] = request_id
+        if event_type:
+            params["event_type"] = event_type
+        if tenant:
+            params["tenant"] = tenant
+        if outcome:
+            params["outcome"] = outcome
+        return self.get("/v1/audit/export", params=params)
+
+    def audit_evidence(
+        self,
+        request_id: Optional[str] = None,
+        tenant: Optional[str] = None,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+    ) -> ApiResult:
+        """Fetch a compliance evidence pack for a request/window (#315)."""
+        params: Dict[str, Any] = {}
+        if request_id:
+            params["request_id"] = request_id
+        if tenant:
+            params["tenant"] = tenant
+        if start:
+            params["start"] = start
+        if end:
+            params["end"] = end
+        return self.get("/v1/audit/evidence", params=params or None)
 
     def approvals(self, status: Optional[str] = None) -> ApiResult:
         """List HITL approval requests, optionally filtered by status (#123)."""

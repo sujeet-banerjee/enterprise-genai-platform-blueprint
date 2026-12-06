@@ -161,7 +161,9 @@ def test_app_wires_structured_audit_view_without_raw_dumps() -> None:
     assert "view[\"timeline_markdown\"]" in body
     assert "audit_timeline_csv" in body
     assert "audit_timeline_json" in body
-    assert "audit_events_for(" in body
+    assert "api.audit(" in body
+    assert "request_id=rid" in body
+    assert "audit_evidence(" in body
     assert "audit_request_id" in body
     assert "st.json(events)" not in body
     assert "st.dataframe(" not in body

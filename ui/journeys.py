@@ -888,6 +888,44 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             "by_stage": {"embedding": {"mean": 41.0}, "llm_generation": {"mean": 700.0}},
             "demo": True,
         }
+    if path == "/v1/audit/export":
+        return {
+            "schema_version": 1,
+            "exported_at": 0.0,
+            "window": {"start": None, "end": None, "tenant": DEMO_TENANT},
+            "count": 1,
+            "chain": {"ok": True},
+            "events": [
+                {
+                    "timestamp": DEMO_TIMESTAMP,
+                    "event_type": "config",
+                    "action": "demo_seed",
+                    "outcome": "success",
+                    "request_id": DEMO_REQUEST_ID,
+                    "tenant": DEMO_TENANT,
+                    "details": {},
+                }
+            ],
+            "demo": True,
+        }
+    if path == "/v1/audit/evidence":
+        return {
+            "request_id": DEMO_REQUEST_ID,
+            "tenant": DEMO_TENANT,
+            "summary": "Demo evidence pack (metadata only).",
+            "events": [
+                {
+                    "timestamp": DEMO_TIMESTAMP,
+                    "event_type": "config",
+                    "action": "demo_seed",
+                    "outcome": "success",
+                    "request_id": DEMO_REQUEST_ID,
+                    "tenant": DEMO_TENANT,
+                }
+            ],
+            "trace": None,
+            "demo": True,
+        }
     if path == "/v1/audit":
         return {
             "enabled": True,

@@ -43,8 +43,8 @@ _FILENAME_RE = re.compile(r"[^A-Za-z0-9_-]+")
 WIREFRAME_MOCKUP_LABEL = "Illustrative mock-up"
 WIREFRAME_FILTERS_SECTION = "Filters"
 WIREFRAME_FILTERS_CAPTION = (
-    "Limit and event_type narrow the returned page; request_id is a client-side "
-    "filter until the audit API supports it (#315)."
+    "Limit, event_type and request_id are applied server-side by the audit API "
+    "(#315); exports and evidence use the same redacted scope."
 )
 WIREFRAME_KPI_SECTION = "Summary KPIs"
 WIREFRAME_EXPORT_SECTION = "Prominent metadata-only export"
@@ -259,7 +259,7 @@ def wireframe_filters_markdown(
     event_type: Any = "",
     request_id: Any = "",
 ) -> str:
-    """Render the wireframe filter summary without claiming server-side #315 support."""
+    """Render the wireframe filter summary backed by server-side audit filters (#315)."""
     chips = _wireframe_chips(
         (
             ("Limit", limit),
@@ -307,7 +307,7 @@ def wireframe_detail_markdown(events: Iterable[Any]) -> str:
 
 
 def wireframe_empty_state_markdown() -> str:
-    """Render the safe empty state used until #315 adds server-side audit filters."""
+    """Render the safe empty state for filters that return no audit events."""
     return (
         '<div class="genai-card genai-audit-wireframe-empty genai-muted">'
         f"{escape(WIREFRAME_EMPTY_STATE)}</div>"
