@@ -631,6 +631,7 @@ class TenantUpdateRequest(BaseModel):
     workspace: Optional[str] = None
     app: Optional[str] = None
     cost_center: Optional[str] = None
+    organization_id: Optional[str] = None
 
 
 class AdminTenantListResponse(BaseModel):
@@ -785,6 +786,7 @@ class AdminUserRecord(BaseModel):
     roles: List[str] = []
     groups: List[str] = []
     organization_id: Optional[str] = None
+    cost_center: Optional[str] = None
 
 
 class AdminUsersResponse(BaseModel):
@@ -803,6 +805,18 @@ class AdminUserCreateRequest(BaseModel):
     active: bool = True
     roles: List[str] = []
     groups: List[str] = []
+    cost_center: Optional[str] = None
+
+
+class AdminUserUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    active: Optional[bool] = None
+    roles: Optional[List[str]] = None
+    groups: Optional[List[str]] = None
+    cost_center: Optional[str] = None
+    display_name: Optional[str] = None
+    user_name: Optional[str] = None
 
 
 class UserRolesRequest(BaseModel):

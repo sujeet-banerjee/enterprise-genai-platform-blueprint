@@ -165,7 +165,7 @@ the lifespan startup hook (not at import). Endpoints:
 - `GET/POST /v1/admin/tenants/{tenant_id}/api-keys`, `POST .../api-keys/{key_id}:rotate`, `DELETE .../api-keys/{key_id}` - per-tenant API-key lifecycle (`X-API-Key`); raw secrets are shown once, storage keeps an HMAC digest + visible prefix only (off by default; requires `rebuild`/`admin`)
 - `GET /v1/tenants` - resolved tenant/workspace/app identity and per-tenant policy
 - `GET /v1/attribution` - request/spend totals grouped by tenant/workspace/app/user/cost_center (`tenant`, `window_seconds`, `since`, `until`, `app`, `user`, `model` filters)
-- `GET /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}`, `GET /v1/admin/users` - tenant policy admin + identity directory (requires `tenant_admin`/`identity_read`, or `rebuild`)
+- `GET /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}`, `GET /v1/admin/users`, `GET/PATCH /v1/admin/users/{user_id}` - tenant policy admin + identity directory and tenant-scoped user mutation (requires `tenant_admin`/`identity_read`/`identity_write`; #316)
 - `GET/POST/PATCH/DELETE /v1/admin/roles`, `GET/POST/DELETE /v1/admin/tenants/{tenant_id}/users`, `POST /v1/admin/tenants/{tenant_id}/users/{user_id}/roles`, `GET/POST/DELETE /v1/admin/superusers`, `GET /v1/admin/organizations` - organization/tenant-scoped RBAC administration with reserved-role, capability-escalation and last-superuser guards (requires `role_*`/`identity_*`/`tenant_admin`; #301)
 - Interactive docs at `/docs`
 

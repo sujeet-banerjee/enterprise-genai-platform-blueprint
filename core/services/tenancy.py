@@ -257,6 +257,22 @@ class TenantResolver:
     def is_known(self, tenant_id: str) -> bool:
         return str(tenant_id) in self.tenants
 
+    def upsert(self, tenant_id: str, values: Dict[str, Any]) -> Tenant:
+        """Create or update a tenant from admin-managed values.
+
+        Used by the admin service (#316) so tenant policy updates are applied to
+        the live resolver and can be persisted through the typed repositories.
+        Only the fields present in ``values`` are changed; the resolver default
+        still fills any omitted workspace/app/cost-center values.
+        """
+        tenant_id = str(tenant_id)
+        current = self.tenants.get(tenant_id)
+        data = current.as_dict() if current is not None else {"id": tenant_id}
+        data.update({key: value for key, value in values.items() if value is not None})
+        tenant = self._normalize_tenant(tenant_id, data)
+        self.tenants[tenant_id] = tenant
+        return tenant
+
     def get(self, tenant_id: str) -> Optional[Tenant]:
         return self.tenants.get(str(tenant_id))
 
