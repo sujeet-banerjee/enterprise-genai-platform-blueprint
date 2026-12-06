@@ -75,6 +75,7 @@ EXPECTED_PATHS = {
     "/v1/admin/tenants/{tenant_id}/users/{user_id}",
     "/v1/admin/tenants/{tenant_id}/users/{user_id}/roles",
     "/v1/admin/users",
+    "/v1/admin/users/{user_id}",
     "/v1/tenants",
     "/v1/attribution",
     "/v1/approvals",

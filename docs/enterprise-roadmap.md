@@ -336,7 +336,7 @@ evidence export.
 assignment, quota views, per-tenant config editing (write path — the current UI is read-only by
 design; this is the deliberate upgrade, gated by approval/GitOps).
 **Landed (#57, PR #106):** `GET /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}` and
-`GET /v1/admin/users` plus the capability-gated console **Admin** screen (tenant policy view/
+`GET /v1/admin/users`, `GET/PATCH /v1/admin/users/{user_id}` plus the capability-gated console **Admin** screen (tenant policy view/
 update and identity directory).
 
 **F6. Real-time & collaboration** — live streaming answers, shared saved queries/dashboards,

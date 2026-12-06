@@ -39,7 +39,6 @@ from app.schemas import (
     RetrieversResponse,
     TenantInfo,
     TenantsResponse,
-    TenantUpdateRequest,
 )
 from app.scim_api import register_scim_routes
 from app.whatif_api import PipelineRebuildService, describe_pipeline, register_whatif_routes
@@ -619,6 +618,8 @@ def create_app(
             return "identity_read" if method in ("GET", "HEAD") else "identity_write"
         if path == "/v1/admin/users":
             return "identity_read"
+        if path.startswith("/v1/admin/users/"):
+            return "identity_read" if method in ("GET", "HEAD") else "identity_write"
         if path == "/v1/admin/tenants" or path.startswith("/v1/admin/tenants/"):
             return "tenant_admin"
         if (
@@ -1361,35 +1362,6 @@ def create_app(
         return AdminTenantListResponse(
             enabled=tenant_resolver.enabled,
             tenants=tenants,
-            request_id=getattr(request.state, "request_id", None),
-        )
-
-    @application.post("/v1/admin/tenants/{tenant_id}", response_model=AdminTenantListResponse)
-    def admin_tenants_update(tenant_id: str, payload: TenantUpdateRequest, request: Request):
-        role = getattr(request.state, "role", access_controller.default_role)
-        if not access_controller.has_capability(role, "tenant_admin") and not access_controller.has_capability(role, "rebuild"):
-            return JSONResponse(
-                status_code=403,
-                content=_error_envelope(
-                    error="admin capability required",
-                    failure_type=FailureType.UNKNOWN_FAILURE.value,
-                    failure_tags=["forbidden", "admin_required"],
-                    request_id=getattr(request.state, "request_id", str(uuid.uuid4())),
-                ),
-            )
-        redactor = getattr(request.app.state, "redactor", None)
-        updated = []
-        for item in tenant_resolver.describe_all():
-            t = dict(item)
-            if t.get("id") == tenant_id:
-                data = payload.model_dump(exclude_none=True)
-                t.update(data)
-            if redactor is not None:
-                t = redactor.redact_obj(t)
-            updated.append(t)
-        return AdminTenantListResponse(
-            enabled=tenant_resolver.enabled,
-            tenants=updated,
             request_id=getattr(request.state, "request_id", None),
         )
 

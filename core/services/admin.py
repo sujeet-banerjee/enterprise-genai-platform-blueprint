@@ -33,6 +33,7 @@ from core.services.access_control import (
     CAPABILITY_IDENTITY_WRITE,
     CAPABILITY_ROLE_READ,
     CAPABILITY_ROLE_WRITE,
+    CAPABILITY_TENANT_ADMIN,
     PRIVILEGED_CAPABILITIES,
     RESERVED_ROLES,
     AccessController,
@@ -104,6 +105,7 @@ class AdminService:
         self.users_repo = getattr(repositories, "identity_users", None)
         self.superusers_repo = getattr(repositories, "superusers", None)
         self.organizations_repo = getattr(repositories, "organizations", None)
+        self.tenants_repo = getattr(repositories, "tenants", None)
         self._users: Dict[str, Dict[str, Any]] = {}
         self._superusers: List[str] = []
         self._organizations: Dict[str, Dict[str, Any]] = {}
@@ -140,6 +142,16 @@ class AdminService:
             self._users[self._user_key(tenant, user_id)] = self._user_projection(
                 tenant, user_id, data
             )
+        if self.tenancy is not None:
+            for record in self._records(self.tenants_repo):
+                data = record.get("data") or {}
+                tenant_id = str(data.get("id") or record.get("id") or "").strip()
+                if not tenant_id:
+                    continue
+                try:
+                    self.tenancy.upsert(tenant_id, data)
+                except Exception:
+                    continue
         for record in self._records(self.superusers_repo):
             data = record.get("data") or {}
             subject = str(data.get("subject") or record.get("id") or "").strip()
@@ -214,6 +226,29 @@ class AdminService:
             "roles": _dedupe(data.get("roles") or []),
             "groups": _dedupe(data.get("groups") or []),
             "organization_id": data.get("organization_id"),
+            "cost_center": data.get("cost_center"),
+        }
+
+    def _directory_user_projection(
+        self, tenant: str, scim_user: Any, directory: Any = None
+    ) -> Dict[str, Any]:
+        directory = directory or getattr(self.identity, "directory", None)
+        groups: Iterable[Any] = []
+        if directory is not None:
+            try:
+                groups = directory.groups_for(scim_user.id)
+            except Exception:
+                groups = getattr(scim_user, "groups", []) or []
+        return {
+            "tenant": str(tenant),
+            "user_id": scim_user.id,
+            "user_name": scim_user.user_name,
+            "display_name": scim_user.display_name,
+            "active": bool(scim_user.active),
+            "roles": list(getattr(scim_user, "roles", []) or []),
+            "groups": list(groups),
+            "organization_id": self._organization_for_tenant(tenant),
+            "cost_center": None,
         }
 
     def _safe(self, value: Any) -> Any:
@@ -433,6 +468,93 @@ class AdminService:
             self.roles_repo.delete(name)
         self._record(actor, "role_delete", "success", {"role": name}, request_id)
 
+    # -- tenants ---------------------------------------------------------
+
+    def list_tenants(self, actor: AdminActor) -> List[Dict[str, Any]]:
+        self._require(actor, CAPABILITY_TENANT_ADMIN)
+        if self.tenancy is None:
+            return []
+        tenants: List[Dict[str, Any]] = []
+        for value in self.tenancy.describe_all():
+            tenant = dict(value)
+            tenant_id = str(tenant.get("id") or "")
+            if not tenant_id or not self._tenant_allowed(actor, tenant_id):
+                continue
+            tenants.append(self._safe(tenant))
+        return tenants
+
+    def update_tenant(
+        self,
+        actor: AdminActor,
+        tenant_id: str,
+        updates: Dict[str, Any],
+        *,
+        request_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        self._require(actor, CAPABILITY_TENANT_ADMIN)
+        tenant_id = str(tenant_id)
+        self._require_tenant(actor, tenant_id)
+        if self.tenancy is None:
+            raise AdminError(
+                "Tenant support is not configured.",
+                tag="admin_tenants_unavailable",
+                status=400,
+            )
+        current = self.tenancy.get(tenant_id)
+        if current is None:
+            raise AdminError(
+                f"Unknown tenant '{tenant_id}'.",
+                tag="admin_unknown_tenant",
+                status=404,
+            )
+        allowed = {
+            "budget_cap_usd",
+            "top_k_max",
+            "allowed_models",
+            "overrides",
+            "workspace",
+            "app",
+            "cost_center",
+            "organization_id",
+        }
+        unknown = sorted(set(updates) - allowed)
+        if unknown:
+            raise AdminError(
+                f"Unsupported tenant fields: {', '.join(unknown)}.",
+                tag="admin_invalid",
+                status=400,
+            )
+        values = {key: value for key, value in updates.items() if value is not None}
+        if not values:
+            raise AdminError(
+                "No tenant changes supplied.",
+                tag="admin_invalid",
+                status=400,
+            )
+        if "organization_id" in values and not self.is_superuser(actor):
+            raise AdminError(
+                "Only a global superuser may move a tenant between organizations.",
+                tag="forbidden_organization_scope",
+                status=403,
+            )
+        updated = self.tenancy.upsert(tenant_id, values)
+        data = updated.as_dict()
+        if self.tenants_repo is not None:
+            self.tenants_repo.put(
+                tenant_id,
+                data,
+                tenant=tenant_id,
+                org=updated.organization_id,
+            )
+        self._record(
+            actor,
+            "tenant_update",
+            "success",
+            {"tenant": tenant_id, "fields": sorted(values)},
+            request_id,
+        )
+        return self._safe(dict(data))
+
     # -- users -----------------------------------------------------------
 
     def list_users(
@@ -453,18 +575,131 @@ class AdminService:
                 if scim_user.id in known:
                     continue
                 users.append(
-                    {
-                        "tenant": tenant,
-                        "user_id": scim_user.id,
-                        "user_name": scim_user.user_name,
-                        "display_name": scim_user.display_name,
-                        "active": bool(scim_user.active),
-                        "roles": list(getattr(scim_user, "roles", []) or []),
-                        "groups": list(directory.groups_for(scim_user.id)),
-                        "organization_id": self._organization_for_tenant(tenant),
-                    }
+                    self._directory_user_projection(tenant, scim_user, directory)
                 )
         return [self._safe(user) for user in sorted(users, key=lambda row: row["user_id"])]
+
+    def _lookup_user(
+        self, actor: AdminActor, tenant: str, user_id: str
+    ) -> Dict[str, Any]:
+        key = self._user_key(tenant, str(user_id))
+        current = self._users.get(key)
+        if current is not None:
+            return dict(current)
+        directory = getattr(self.identity, "directory", None)
+        if directory is not None and self.is_superuser(actor):
+            try:
+                scim_user = directory.get_user(str(user_id))
+            except Exception:
+                scim_user = None
+            if scim_user is not None:
+                return self._directory_user_projection(tenant, scim_user, directory)
+        raise AdminError(
+            f"Unknown user '{user_id}' in tenant '{tenant}'.",
+            tag="admin_unknown_user",
+            status=404,
+        )
+
+    def get_user(
+        self, actor: AdminActor, tenant: str, user_id: str
+    ) -> Dict[str, Any]:
+        self._require(actor, CAPABILITY_IDENTITY_READ)
+        tenant = str(tenant)
+        self._require_tenant(actor, tenant)
+        return self._safe(self._lookup_user(actor, tenant, user_id))
+
+    def update_user(
+        self,
+        actor: AdminActor,
+        tenant: str,
+        user_id: str,
+        updates: Dict[str, Any],
+        *,
+        request_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        self._require(actor, CAPABILITY_IDENTITY_WRITE)
+        tenant = str(tenant)
+        self._require_tenant(actor, tenant)
+        allowed = {"active", "roles", "groups", "cost_center", "display_name", "user_name"}
+        unknown = sorted(set(updates) - allowed)
+        if unknown:
+            raise AdminError(
+                f"Unsupported user fields: {', '.join(unknown)}.",
+                tag="admin_invalid",
+                status=400,
+            )
+        if not updates:
+            raise AdminError(
+                "No user changes supplied.",
+                tag="admin_invalid",
+                status=400,
+            )
+        updated = self._lookup_user(actor, tenant, user_id)
+        if "active" in updates:
+            if updates["active"] is None:
+                raise AdminError(
+                    "active must be a boolean.",
+                    tag="admin_invalid",
+                    status=400,
+                )
+            updated["active"] = bool(updates["active"])
+        if "roles" in updates:
+            if updates["roles"] is None:
+                raise AdminError(
+                    "roles must be a list.",
+                    tag="admin_invalid",
+                    status=400,
+                )
+            updated["roles"] = self._require_roles_assignable(
+                actor, updates["roles"] or []
+            )
+        if "groups" in updates:
+            if updates["groups"] is None:
+                raise AdminError(
+                    "groups must be a list.",
+                    tag="admin_invalid",
+                    status=400,
+                )
+            updated["groups"] = _dedupe(updates["groups"] or [])
+        if "cost_center" in updates:
+            value = updates["cost_center"]
+            updated["cost_center"] = str(value).strip() if value not in (None, "") else None
+        if "display_name" in updates:
+            value = updates["display_name"]
+            updated["display_name"] = str(value) if value is not None else None
+        if "user_name" in updates:
+            value = updates["user_name"]
+            if value is None or not str(value).strip():
+                raise AdminError(
+                    "user_name must not be empty.",
+                    tag="admin_invalid",
+                    status=400,
+                )
+            updated["user_name"] = str(value).strip()
+        key = self._user_key(tenant, str(user_id))
+        self._users[key] = dict(updated)
+        if self.users_repo is not None:
+            self.users_repo.put(
+                key,
+                updated,
+                tenant=tenant,
+                org=updated.get("organization_id"),
+            )
+        self._sync_directory(actor, updated)
+        self._record(
+            actor,
+            "user_update",
+            "success",
+            {
+                "tenant": tenant,
+                "user_id": str(user_id),
+                "fields": sorted(updates),
+                "roles": updated.get("roles") or [],
+                "active": updated.get("active", True),
+            },
+            request_id,
+        )
+        return self._safe(dict(updated))
 
     def create_user(
         self,
@@ -477,6 +712,7 @@ class AdminService:
         active: bool = True,
         roles: Optional[Iterable[str]] = None,
         groups: Optional[Iterable[str]] = None,
+        cost_center: Optional[str] = None,
         request_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         self._require(actor, CAPABILITY_IDENTITY_WRITE)
@@ -496,6 +732,7 @@ class AdminService:
             "roles": roles,
             "groups": groups,
             "organization_id": self._organization_for_tenant(tenant),
+            "cost_center": cost_center,
         }
         self._users[self._user_key(tenant, user_id)] = dict(data)
         if self.users_repo is not None:
@@ -580,16 +817,9 @@ class AdminService:
                     tag="admin_unknown_user",
                     status=404,
                 )
-            current = {
-                "tenant": tenant,
-                "user_id": str(user_id),
-                "user_name": directory_user.user_name,
-                "display_name": directory_user.display_name,
-                "active": bool(directory_user.active),
-                "roles": list(getattr(directory_user, "roles", []) or []),
-                "groups": [],
-                "organization_id": self._organization_for_tenant(tenant),
-            }
+            current = self._directory_user_projection(
+                tenant, directory_user, directory
+            )
         updated = dict(current)
         updated["roles"] = roles
         if groups is not None:

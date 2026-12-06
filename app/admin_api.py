@@ -9,9 +9,11 @@ from fastapi.responses import JSONResponse
 
 from app.schemas import (
     AdminMutationResponse,
+    AdminTenantListResponse,
     AdminUserCreateRequest,
     AdminUserRecord,
     AdminUsersResponse,
+    AdminUserUpdateRequest,
     OrganizationInfo,
     OrganizationsResponse,
     RoleInfo,
@@ -21,6 +23,7 @@ from app.schemas import (
     SuperuserCreateRequest,
     SuperuserInfo,
     SuperusersResponse,
+    TenantUpdateRequest,
     UserRolesRequest,
 )
 from core.services.admin import AdminActor, AdminError, AdminService
@@ -144,6 +147,31 @@ def register_admin_routes(
             return _error(error_envelope, request, exc)
         return AdminMutationResponse(request_id=_request_id(request))
 
+    @application.post(
+        "/v1/admin/tenants/{tenant_id}", response_model=AdminTenantListResponse
+    )
+    def update_tenant(
+        tenant_id: str, payload: TenantUpdateRequest, request: Request
+    ):
+        service = _service(request)
+        if service is None:
+            return _not_ready(error_envelope, request)
+        try:
+            service.update_tenant(
+                _actor(request),
+                tenant_id,
+                payload.model_dump(exclude_none=True),
+                request_id=_request_id(request),
+            )
+            tenants = service.list_tenants(_actor(request))
+        except AdminError as exc:
+            return _error(error_envelope, request, exc)
+        return AdminTenantListResponse(
+            enabled=bool(getattr(service.tenancy, "enabled", False)),
+            tenants=tenants,
+            request_id=_request_id(request),
+        )
+
     @application.get(
         "/v1/admin/tenants/{tenant_id}/users", response_model=AdminUsersResponse
     )
@@ -165,6 +193,45 @@ def register_admin_routes(
             request_id=_request_id(request),
         )
 
+    @application.get("/v1/admin/users/{user_id}", response_model=AdminUserRecord)
+    def get_user(
+        user_id: str, request: Request, tenant: Optional[str] = None
+    ):
+        service = _service(request)
+        if service is None:
+            return _not_ready(error_envelope, request)
+        actor = _actor(request)
+        try:
+            user = service.get_user(
+                actor, str(tenant or actor.tenant or "default"), user_id
+            )
+        except AdminError as exc:
+            return _error(error_envelope, request, exc)
+        return AdminUserRecord(**user)
+
+    @application.patch("/v1/admin/users/{user_id}", response_model=AdminUserRecord)
+    def update_user(
+        user_id: str,
+        payload: AdminUserUpdateRequest,
+        request: Request,
+        tenant: Optional[str] = None,
+    ):
+        service = _service(request)
+        if service is None:
+            return _not_ready(error_envelope, request)
+        actor = _actor(request)
+        try:
+            user = service.update_user(
+                actor,
+                str(tenant or actor.tenant or "default"),
+                user_id,
+                payload.model_dump(exclude_unset=True),
+                request_id=_request_id(request),
+            )
+        except AdminError as exc:
+            return _error(error_envelope, request, exc)
+        return AdminUserRecord(**user)
+
     @application.post(
         "/v1/admin/tenants/{tenant_id}/users", response_model=AdminUserRecord
     )
@@ -184,6 +251,7 @@ def register_admin_routes(
                 active=payload.active,
                 roles=payload.roles,
                 groups=payload.groups,
+                cost_center=payload.cost_center,
                 request_id=_request_id(request),
             )
         except AdminError as exc:
