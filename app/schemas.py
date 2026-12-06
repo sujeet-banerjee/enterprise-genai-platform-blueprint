@@ -193,6 +193,7 @@ class OperationEvent(BaseModel):
     status: Optional[str] = None
     stage: Optional[str] = None
     message: Optional[str] = None
+    percent: Optional[int] = None
     failure_type: Optional[str] = None
     failure_tags: List[str] = []
     request_id: Optional[str] = None
@@ -307,6 +308,36 @@ class RebuildResponse(BaseModel):
     governance_overrides_applied: bool = False
     effective_config: Dict[str, Any] = {}
     request_id: Optional[str] = None
+
+
+class RebuildAndRunRequest(BaseModel):
+    """Async rebuild-and-run request (issue #317).
+
+    Combines the ``/v1/pipeline:rebuild`` overrides with a single query so the
+    whole swap-then-run flow is tracked as one bounded async operation.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(
+        ..., min_length=1, description="The query to run on the rebuilt pipeline."
+    )
+    top_k: Optional[int] = Field(
+        None, ge=1, description="Override the number of retrieved documents."
+    )
+    include_trace: bool = Field(
+        True, description="Include the redacted observability trace in the result."
+    )
+    rerank: Optional[bool] = Field(
+        None,
+        description="Override reranking.enabled for this query: true forces it on, false skips it.",
+    )
+    flag_run: bool = Field(
+        False, description="Persist metadata-only evidence for the query run."
+    )
+    overrides: RebuildOverrides = RebuildOverrides()
+    governance: Optional[Dict[str, Any]] = None
+    allow_governance_override: bool = False
 
 
 class LatencyStat(BaseModel):

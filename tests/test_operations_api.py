@@ -638,6 +638,7 @@ def test_operation_events_are_redacted_metadata_only(tmp_path):
             "status",
             "stage",
             "message",
+            "percent",
             "failure_type",
             "failure_tags",
             "request_id",

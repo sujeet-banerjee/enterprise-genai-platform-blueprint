@@ -598,6 +598,8 @@ def create_app(
             return "evaluate"
         if path == "/v1/experiments" or path.startswith("/v1/experiments/"):
             return "experiment"
+        if path == "/v1/operations:rebuild-and-run":
+            return "rebuild"
         if path == "/v1/operations" or path.startswith("/v1/operations/"):
             return "query"
         if path == "/v1/pipeline:rebuild":

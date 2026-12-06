@@ -55,7 +55,7 @@ non-trivial consumer and living proof that the contract is sufficient.
 
 ## 4. Current state (shipped)
 
-- **HTTP surface** — 63 application routes (see §5) plus the generated `/docs`,
+- **HTTP surface** — 64 application routes (see §5) plus the generated `/docs`,
   `/redoc` and `/openapi.json`, all with typed response models where the payload is
   structured (`app/schemas.py`). Cross-cutting: `/v1` prefix, error
   envelope, `X-Request-ID` echo, optional config-driven API-key stub
@@ -89,6 +89,18 @@ non-trivial consumer and living proof that the contract is sufficient.
   honored when configured, with `store_ttl_seconds`; raw query payloads are not
   persisted. Completion reuses run history/telemetry/audit/cost without
   double-counting. Sync query endpoints remain unchanged.
+- **Rebuild-and-run (issue #317)** — `POST /v1/operations:rebuild-and-run` swaps
+  to a rebuilt pipeline (same overrides and governance opt-in as
+  `POST /v1/pipeline:rebuild`) and then runs one query, tracked as a single async
+  operation (`kind=rebuild_and_run`). `api.allow_rebuild=false` returns an
+  immediate `403 rebuild_disabled`, and governance overrides without
+  `allow_governance_override=true` return `400
+  governance_override_requires_opt_in`. The worker reports deterministic stage
+  progress (`config_validate` 5% → `config_write` 10% → `component_build` 50% →
+  `pipeline_swap` 60% → `query` 100%) via `progress` and `:events`; a failed
+  candidate build happens before the swap, so the live pipeline keeps serving.
+  The result carries `config_revision`, the component summary and the redacted
+  query envelope; raw query text is never stored in operation state.
 - **Evaluation & experiments** — `POST /v1/evaluate` (active or named evaluator;
   auto-retrieves through the live pipeline when docs are omitted; ground truth is
   used only when the evaluator advertises `supports_ground_truth`), `POST
@@ -153,6 +165,7 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 | 1 | `POST /v1/query` | Core | `RAGPipeline.run`; `top_k`, `include_trace`, optional `documents`; optional `rerank` (`true/false/null`) overrides `reranking.enabled`; optional `flag_run` persists metadata-only evidence keyed by tenant/owner/request_id; response includes `rerank_applied`/`flagged` (#310) |
 | 2 | `POST /v1/query:batch` | Core | sequential or parallel loop over #1; per-item envelopes + aggregate `summary`; `api.max_batch_size`; batch-level `rerank`/`flag_run` propagate to each item (#310) |
 | 2a | `POST /v1/operations/query` | Core | async query submit (issue #279); 202 + immediate `id/request_id`; bounded worker; owner+tenant scoped; completion recorded to history/telemetry/audit/cost |
+| 2a-r | `POST /v1/operations:rebuild-and-run` | Core | async rebuild-then-query operation (issue #317); synchronous `403 rebuild_disabled` / `400 governance_override_requires_opt_in` gates; deterministic stage progress (`config_validate→config_write→component_build→pipeline_swap→query`); `kind=rebuild_and_run`; owner+tenant scoped |
 | 2b | `GET /v1/operations/{op_id}` | Core | poll async operation status/result/error; coarse progress; no cross-owner/tenant enumeration |
 | 2c | `GET /v1/operations` | Core | list in-progress + recent completed operations; unified with experiments; `status/kind/mine/owner/tenant/created_after/sort_by/order/page/page_size/recent_window_seconds/limit`; `total/page/page_size/has_more`; `mine=false` needs `governance` |
 | 2d | `POST /v1/operations/{op_id}:cancel` | Core | cancel queued query operations only; running/terminal/experiment operations return `409 invalid_request/operation_cancel_conflict`; owner+tenant scoped |
