@@ -1008,6 +1008,19 @@ def styles(
   vertical-align: top;
 }}
 .genai-admin-table th {{ color: var(--genai-muted); font-weight: 600; }}
+.genai-admin-console-table {{
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--genai-font-caption);
+}}
+.genai-admin-console-table th, .genai-admin-console-table td {{
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid var(--genai-border);
+  text-align: left;
+  vertical-align: top;
+}}
+.genai-admin-console-table th {{ color: var(--genai-muted); font-weight: 600; }}
+.genai-admin-console-table code {{ overflow-wrap: anywhere; }}
 .genai-admin-user {{ font-weight: 600; overflow-wrap: anywhere; }}
 .genai-admin-status {{ white-space: nowrap; }}
 .genai-status {{
@@ -1131,6 +1144,7 @@ def styles(
   .genai-feedback-reason {{ grid-template-columns: 1fr; gap: 0.15rem; }}
   .genai-feedback-reason-track {{ width: 100%; }}
   .genai-admin-table {{ min-width: 42rem; }}
+  .genai-admin-console-table {{ min-width: 40rem; }}
   .genai-evidence-chips {{ flex-direction: column; align-items: flex-start; }}
   .genai-evidence-chips .genai-chip {{ max-width: 100%; }}
   .genai-approval-choice-chips {{ flex-direction: column; align-items: flex-start; }}

@@ -90,6 +90,12 @@ class ApiClient:
     def post(self, path: str, json: Optional[Dict[str, Any]] = None, **kwargs) -> ApiResult:
         return self._request("POST", path, json=json or {}, **kwargs)
 
+    def patch(self, path: str, json: Optional[Dict[str, Any]] = None, **kwargs) -> ApiResult:
+        return self._request("PATCH", path, json=json or {}, **kwargs)
+
+    def delete(self, path: str, **kwargs) -> ApiResult:
+        return self._request("DELETE", path, **kwargs)
+
     # -- status / introspection ------------------------------------------
 
     def health(self) -> ApiResult:
@@ -286,6 +292,167 @@ class ApiClient:
 
     def admin_list_users(self) -> ApiResult:
         return self.get("/v1/admin/users")
+
+    # -- admin operations (#304) -----------------------------------------
+
+    def admin_roles(self) -> ApiResult:
+        """List builtin and custom roles with their capabilities (#301)."""
+        return self.get("/v1/admin/roles")
+
+    def admin_upsert_role(
+        self,
+        name: str,
+        capabilities: List[str],
+        top_k_max: Optional[int] = None,
+        allowed_models: Optional[List[str]] = None,
+        *,
+        update: bool = False,
+    ) -> ApiResult:
+        """Create or update a custom role and its capability set (#301)."""
+        payload: Dict[str, Any] = {"name": name, "capabilities": list(capabilities)}
+        if top_k_max is not None:
+            payload["top_k_max"] = top_k_max
+        if allowed_models is not None:
+            payload["allowed_models"] = list(allowed_models)
+        if update:
+            return self.patch("/v1/admin/roles", payload)
+        return self.post("/v1/admin/roles", payload)
+
+    def admin_delete_role(self, name: str) -> ApiResult:
+        """Delete a custom role; builtin/reserved roles are rejected (#301)."""
+        return self.delete("/v1/admin/roles", params={"name": name})
+
+    def admin_auth_providers(self) -> ApiResult:
+        """List configured OIDC/SCIM/SAML-bridge providers, secrets redacted (#299)."""
+        return self.get("/v1/admin/auth-providers")
+
+    def admin_auth_provider(self, provider_id: str) -> ApiResult:
+        """Fetch one provider definition by id (#299)."""
+        return self.get(f"/v1/admin/auth-providers/{provider_id}")
+
+    def admin_create_auth_provider(
+        self, provider_id: str, config: Dict[str, Any]
+    ) -> ApiResult:
+        """Upsert an auth provider definition; env-only secrets only (#299)."""
+        return self.post(
+            "/v1/admin/auth-providers",
+            {"provider_id": provider_id, "config": config},
+        )
+
+    def admin_update_auth_provider(
+        self, provider_id: str, config: Dict[str, Any]
+    ) -> ApiResult:
+        """Patch an existing provider definition (#299)."""
+        return self.patch(
+            f"/v1/admin/auth-providers/{provider_id}", {"config": config}
+        )
+
+    def admin_delete_auth_provider(self, provider_id: str) -> ApiResult:
+        """Delete an auth provider definition (#299)."""
+        return self.delete(f"/v1/admin/auth-providers/{provider_id}")
+
+    def admin_test_auth_provider(self, provider_id: str) -> ApiResult:
+        """Validate issuer/audience/jwks/claims before adoption (#299)."""
+        return self.post(f"/v1/admin/auth-providers/{provider_id}:test")
+
+    def admin_tenant_users(self, tenant_id: str) -> ApiResult:
+        """List tenant-scoped users and RBAC roles (#301)."""
+        return self.get(f"/v1/admin/tenants/{tenant_id}/users")
+
+    def admin_create_tenant_user(
+        self, tenant_id: str, payload: Dict[str, Any]
+    ) -> ApiResult:
+        """Create a tenant-scoped user (#301)."""
+        return self.post(f"/v1/admin/tenants/{tenant_id}/users", payload)
+
+    def admin_update_user(
+        self, user_id: str, payload: Dict[str, Any], tenant: Optional[str] = None
+    ) -> ApiResult:
+        """Patch a tenant user's active flag/roles/groups/cost center (#316)."""
+        params = {"tenant": tenant} if tenant else None
+        return self.patch(f"/v1/admin/users/{user_id}", payload, params=params)
+
+    def admin_delete_tenant_user(self, tenant_id: str, user_id: str) -> ApiResult:
+        """Delete a tenant-scoped user (#301)."""
+        return self.delete(
+            f"/v1/admin/tenants/{tenant_id}/users/{user_id}"
+        )
+
+    def admin_assign_user_roles(
+        self,
+        tenant_id: str,
+        user_id: str,
+        roles: List[str],
+        groups: Optional[List[str]] = None,
+    ) -> ApiResult:
+        """Assign roles/groups to a tenant user (#301)."""
+        payload: Dict[str, Any] = {"roles": list(roles)}
+        if groups is not None:
+            payload["groups"] = list(groups)
+        return self.post(
+            f"/v1/admin/tenants/{tenant_id}/users/{user_id}/roles", payload
+        )
+
+    def admin_tenant_api_keys(self, tenant_id: str) -> ApiResult:
+        """List a tenant's API keys (prefix/metadata only) (#300)."""
+        return self.get(f"/v1/admin/tenants/{tenant_id}/api-keys")
+
+    def admin_create_api_key(
+        self,
+        tenant_id: str,
+        name: str,
+        roles: Optional[List[str]] = None,
+        capabilities: Optional[List[str]] = None,
+        expires_at: Optional[float] = None,
+    ) -> ApiResult:
+        """Create a tenant API key; the raw secret is returned once (#300)."""
+        payload: Dict[str, Any] = {"name": name}
+        if roles:
+            payload["roles"] = list(roles)
+        if capabilities:
+            payload["capabilities"] = list(capabilities)
+        if expires_at is not None:
+            payload["expires_at"] = expires_at
+        return self.post(f"/v1/admin/tenants/{tenant_id}/api-keys", payload)
+
+    def admin_rotate_api_key(
+        self,
+        tenant_id: str,
+        key_id: str,
+        roles: Optional[List[str]] = None,
+        capabilities: Optional[List[str]] = None,
+    ) -> ApiResult:
+        """Rotate a tenant API key; the previous digest stops authenticating (#300)."""
+        payload: Dict[str, Any] = {}
+        if roles:
+            payload["roles"] = list(roles)
+        if capabilities:
+            payload["capabilities"] = list(capabilities)
+        return self.post(
+            f"/v1/admin/tenants/{tenant_id}/api-keys/{key_id}:rotate", payload
+        )
+
+    def admin_revoke_api_key(self, tenant_id: str, key_id: str) -> ApiResult:
+        """Revoke a tenant API key (#300)."""
+        return self.delete(
+            f"/v1/admin/tenants/{tenant_id}/api-keys/{key_id}"
+        )
+
+    def admin_superusers(self) -> ApiResult:
+        """List global superusers (#301)."""
+        return self.get("/v1/admin/superusers")
+
+    def admin_add_superuser(self, subject: str) -> ApiResult:
+        """Add a global superuser (#301)."""
+        return self.post("/v1/admin/superusers", {"subject": subject})
+
+    def admin_remove_superuser(self, subject: str) -> ApiResult:
+        """Remove a global superuser; the last one cannot be removed (#301)."""
+        return self.delete("/v1/admin/superusers", params={"subject": subject})
+
+    def admin_organizations(self) -> ApiResult:
+        """List organizations and their member tenants (#301)."""
+        return self.get("/v1/admin/organizations")
 
     def prometheus_metrics(self) -> ApiResult:
         """Scrape ``/metrics``; the text exposition lands in ``data["raw"]``."""

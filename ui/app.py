@@ -54,6 +54,27 @@ from ui.access_view import (
     wireframe_access_view_models,
 )
 from ui.admin import confirm_action, scope_indicator
+from ui.admin_console import (
+    ADMIN_CONSOLE_HINT,
+    ADMIN_CONSOLE_TITLE,
+    NO_RAW_KEY_NOTE,
+    admin_console_kpis,
+    api_key_rows,
+    api_keys_table_markdown,
+    has_capability,
+    key_action_notice,
+    organization_rows,
+    organizations_table_markdown,
+    provider_rows,
+    provider_test_markdown,
+    providers_table_markdown,
+    role_rows,
+    roles_table_markdown,
+    superuser_rows,
+    superusers_table_markdown,
+    tenant_user_rows,
+    tenant_users_table_markdown,
+)
 from ui.admin_view import (
     WIREFRAME_HINT as ADMIN_WIREFRAME_HINT,
 )
@@ -161,7 +182,7 @@ from ui.audit_view import (
     export_rows as audit_export_data_rows,
 )
 from ui.client import ApiClient, ApiResult
-from ui.common import api_base_url, latency_rows, metric_rows, require_ok
+from ui.common import api_base_url, latency_rows, metric_rows, require_ok, show_error
 from ui.compare import (
     WIREFRAME_CHANGE_LEGEND,
     WIREFRAME_DELTAS_SECTION,
@@ -4020,6 +4041,335 @@ def screen_admin() -> None:
         if require_ok(r):
             st.success("Update submitted")
             st.rerun()
+
+    _render_admin_console(api, caps)
+
+
+def _parse_admin_json(text: str) -> Optional[Dict[str, Any]]:
+    try:
+        value = json.loads(text or "{}")
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def _admin_csv(text: str) -> List[str]:
+    return [item.strip() for item in (text or "").split(",") if item.strip()]
+
+
+def _admin_hidden(required: str) -> None:
+    st.caption(f"Hidden for your role: requires {required}.")
+
+
+def _render_admin_auth_providers(
+    api: ApiClient, caps: List[str], res: Optional[ApiResult]
+) -> None:
+    st.subheader("Auth providers")
+    if not has_capability(caps, ("auth_provider_manage", "admin")):
+        _admin_hidden("auth_provider_manage")
+        return
+    if res is None:
+        return
+    if not res.ok:
+        st.caption("Auth providers unavailable.")
+        show_error(res)
+        return
+    rows = provider_rows(res.data)
+    st.markdown(providers_table_markdown(rows), unsafe_allow_html=True)
+    for row in rows[:5]:
+        if st.button(f"Test provider {row['id']}", key=f"admin_provider_test::{row['id']}"):
+            result = api.admin_test_auth_provider(row["id"])
+            if result.ok:
+                st.caption(provider_test_markdown(result.data))
+                _render_admin_request_link(result)
+            else:
+                show_error(result)
+    with st.expander("Add or update auth provider"):
+        provider_id = st.text_input("Provider id", key="admin_provider_id")
+        config_text = st.text_area(
+            "Provider config (JSON; env-only secrets, never literal values)",
+            value="{}",
+            key="admin_provider_config",
+        )
+        update = st.checkbox("Update existing provider", key="admin_provider_update")
+        if st.button("Save auth provider", key="admin_provider_save"):
+            config = _parse_admin_json(config_text)
+            if config is None:
+                st.error("Provider config must be a JSON object.")
+            elif not provider_id:
+                st.error("Provider id is required.")
+            else:
+                result = (
+                    api.admin_update_auth_provider(provider_id, config)
+                    if update
+                    else api.admin_create_auth_provider(provider_id, config)
+                )
+                if require_ok(result):
+                    st.success("Auth provider saved")
+                    _render_admin_request_link(result)
+                    st.rerun()
+
+
+def _render_admin_roles(
+    api: ApiClient, caps: List[str], res: Optional[ApiResult]
+) -> None:
+    st.subheader("Roles and capabilities")
+    if not has_capability(caps, ("role_read", "admin")):
+        _admin_hidden("role_read")
+        return
+    if res is None:
+        return
+    if not res.ok:
+        st.caption("Roles unavailable.")
+        show_error(res)
+        return
+    rows = role_rows(res.data)
+    st.markdown(roles_table_markdown(rows), unsafe_allow_html=True)
+    if not has_capability(caps, ("role_write", "admin")):
+        st.caption("Read-only: role_write is not granted.")
+        return
+    with st.expander("Create or update custom role"):
+        name = st.text_input("Role name", key="admin_role_name")
+        capabilities = st.text_input(
+            "Capabilities (comma separated)", key="admin_role_caps"
+        )
+        top_k = st.number_input(
+            "Top-k max (0 = unset)", value=0, step=1, key="admin_role_top_k"
+        )
+        models = st.text_input(
+            "Allowed models (comma separated)", key="admin_role_models"
+        )
+        update = st.checkbox("Update existing role", key="admin_role_update")
+        if st.button("Save role", key="admin_role_save"):
+            if not name:
+                st.error("Role name is required.")
+            else:
+                result = api.admin_upsert_role(
+                    name,
+                    _admin_csv(capabilities),
+                    top_k_max=int(top_k) or None,
+                    allowed_models=_admin_csv(models) or None,
+                    update=update,
+                )
+                if require_ok(result):
+                    st.success("Role saved")
+                    _render_admin_request_link(result)
+                    st.rerun()
+    with st.expander("Delete custom role"):
+        delete_name = st.text_input("Role to delete", key="admin_role_delete_name")
+        confirm = st.checkbox(
+            f"Confirm {confirm_action('delete role')}", key="admin_role_delete_confirm"
+        )
+        if st.button(
+            "Delete role", disabled=not confirm, key="admin_role_delete"
+        ) and delete_name and confirm:
+            result = api.admin_delete_role(delete_name)
+            if require_ok(result):
+                st.success("Role deleted")
+                _render_admin_request_link(result)
+                st.rerun()
+
+
+def _render_admin_users(api: ApiClient, caps: List[str]) -> None:
+    st.subheader("Tenant users and RBAC")
+    if not has_capability(caps, ("identity_read", "admin")):
+        _admin_hidden("identity_read")
+        return
+    tenant_id = st.text_input(
+        "Tenant id for user lookup", value="default", key="admin_users_tenant"
+    )
+    if tenant_id:
+        res = api.admin_tenant_users(tenant_id)
+        if res.ok:
+            rows = tenant_user_rows(res.data)
+            st.markdown(tenant_users_table_markdown(rows), unsafe_allow_html=True)
+        else:
+            st.caption("Tenant users unavailable.")
+            show_error(res)
+    if not has_capability(caps, ("role_write", "admin")):
+        st.caption("Read-only: role_write is not granted for role assignment.")
+        return
+    with st.expander("Assign user roles"):
+        user_id = st.text_input("User id", key="admin_user_roles_id")
+        roles = st.text_input("Roles (comma separated)", key="admin_user_roles_value")
+        confirm = st.checkbox(
+            f"Confirm {confirm_action('assign user roles')}",
+            key="admin_user_roles_confirm",
+        )
+        if st.button(
+            "Assign roles", disabled=not confirm, key="admin_user_roles_save"
+        ) and tenant_id and user_id and confirm:
+            result = api.admin_assign_user_roles(
+                tenant_id, user_id, _admin_csv(roles)
+            )
+            if require_ok(result):
+                st.success("Roles assigned")
+                _render_admin_request_link(result)
+                st.rerun()
+
+
+def _render_admin_api_keys(api: ApiClient, caps: List[str]) -> None:
+    st.subheader("Tenant API keys")
+    if not has_capability(caps, ("api_key_manage", "admin")):
+        _admin_hidden("api_key_manage")
+        return
+    tenant_id = st.text_input(
+        "Tenant id for API keys", value="default", key="admin_keys_tenant"
+    )
+    if tenant_id:
+        res = api.admin_tenant_api_keys(tenant_id)
+        if res.ok:
+            rows = api_key_rows(res.data)
+            st.markdown(api_keys_table_markdown(rows), unsafe_allow_html=True)
+            st.caption(NO_RAW_KEY_NOTE)
+        else:
+            st.caption("Tenant API keys unavailable.")
+            show_error(res)
+    with st.expander("Create API key"):
+        name = st.text_input("Key name", key="admin_key_name")
+        roles = st.text_input("Roles (comma separated)", key="admin_key_roles")
+        if st.button("Create key", key="admin_key_create") and tenant_id and name:
+            result = api.admin_create_api_key(
+                tenant_id, name, roles=_admin_csv(roles) or None
+            )
+            if require_ok(result):
+                st.success(key_action_notice("created", result.data))
+                _render_admin_request_link(result)
+                st.rerun()
+    with st.expander("Rotate or revoke API key"):
+        key_id = st.text_input("Key id", key="admin_key_id")
+        confirm = st.checkbox(
+            f"Confirm {confirm_action('rotate or revoke API key')}",
+            key="admin_key_confirm",
+        )
+        cols = st.columns(2)
+        if cols[0].button(
+            "Rotate key", disabled=not confirm, key="admin_key_rotate"
+        ) and tenant_id and key_id and confirm:
+            result = api.admin_rotate_api_key(tenant_id, key_id)
+            if require_ok(result):
+                st.success(key_action_notice("rotated", result.data))
+                _render_admin_request_link(result)
+                st.rerun()
+        if cols[1].button(
+            "Revoke key", disabled=not confirm, key="admin_key_revoke"
+        ) and tenant_id and key_id and confirm:
+            result = api.admin_revoke_api_key(tenant_id, key_id)
+            if require_ok(result):
+                st.success(key_action_notice("revoked", result.data))
+                _render_admin_request_link(result)
+                st.rerun()
+
+
+def _render_admin_superusers(
+    api: ApiClient, caps: List[str], res: Optional[ApiResult]
+) -> None:
+    st.subheader("Global superusers")
+    if not has_capability(caps, ("role_read", "admin")):
+        _admin_hidden("role_read")
+        return
+    if res is None:
+        return
+    if not res.ok:
+        st.caption("Superusers unavailable.")
+        show_error(res)
+        return
+    rows = superuser_rows(res.data)
+    st.markdown(superusers_table_markdown(rows), unsafe_allow_html=True)
+    if not has_capability(caps, ("global_superuser", "admin")):
+        st.caption("Read-only: global_superuser is not granted.")
+        return
+    with st.expander("Add or remove superuser"):
+        subject = st.text_input("Subject", key="admin_superuser_subject")
+        confirm = st.checkbox(
+            f"Confirm {confirm_action('change superuser access')}",
+            key="admin_superuser_confirm",
+        )
+        cols = st.columns(2)
+        if cols[0].button(
+            "Add superuser", disabled=not confirm, key="admin_superuser_add"
+        ) and subject and confirm:
+            result = api.admin_add_superuser(subject)
+            if require_ok(result):
+                st.success("Superuser added")
+                _render_admin_request_link(result)
+                st.rerun()
+        if cols[1].button(
+            "Remove superuser", disabled=not confirm, key="admin_superuser_remove"
+        ) and subject and confirm:
+            result = api.admin_remove_superuser(subject)
+            if require_ok(result):
+                st.success("Superuser removed")
+                _render_admin_request_link(result)
+                st.rerun()
+
+
+def _render_admin_organizations(api: ApiClient, caps: List[str]) -> None:
+    st.subheader("Organizations")
+    if not has_capability(caps, ("identity_read", "admin")):
+        _admin_hidden("identity_read")
+        return
+    res = api.admin_organizations()
+    if res.ok:
+        rows = organization_rows(res.data)
+        st.markdown(organizations_table_markdown(rows), unsafe_allow_html=True)
+    else:
+        st.caption("Organizations unavailable.")
+        show_error(res)
+
+
+def _render_admin_request_link(result: ApiResult) -> None:
+    rid = clean_request_id(result.request_id or result.data.get("request_id"))
+    if rid:
+        st.caption(f"request_id={rid}")
+        _render_evidence_links(rid, key_prefix=f"admin::{rid}")
+
+
+def _render_admin_console(api: ApiClient, caps: List[str]) -> None:
+    st.subheader(ADMIN_CONSOLE_TITLE)
+    st.caption(ADMIN_CONSOLE_HINT)
+    providers_res = (
+        api.admin_auth_providers()
+        if has_capability(caps, ("auth_provider_manage", "admin"))
+        else None
+    )
+    roles_res = (
+        api.admin_roles() if has_capability(caps, ("role_read", "admin")) else None
+    )
+    superusers_res = (
+        api.admin_superusers()
+        if has_capability(caps, ("role_read", "admin"))
+        else None
+    )
+    kpis = admin_console_kpis(
+        providers_res.data if providers_res and providers_res.ok else {},
+        roles_res.data if roles_res and roles_res.ok else {},
+        {},
+        superusers_res.data if superusers_res and superusers_res.ok else {},
+    )
+    st.markdown(kpi_strip_markdown(kpis), unsafe_allow_html=True)
+    tabs = st.tabs(
+        [
+            "Auth providers",
+            "Roles",
+            "Users and RBAC",
+            "API keys",
+            "Superusers",
+            "Organizations",
+        ]
+    )
+    with tabs[0]:
+        _render_admin_auth_providers(api, caps, providers_res)
+    with tabs[1]:
+        _render_admin_roles(api, caps, roles_res)
+    with tabs[2]:
+        _render_admin_users(api, caps)
+    with tabs[3]:
+        _render_admin_api_keys(api, caps)
+    with tabs[4]:
+        _render_admin_superusers(api, caps, superusers_res)
+    with tabs[5]:
+        _render_admin_organizations(api, caps)
 
 
 def _validation_failure(message: str) -> ApiResult:
