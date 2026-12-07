@@ -205,7 +205,7 @@ def test_span_caption_and_empty_state_use_safe_copy():
     empty = traces.wireframe_empty_state_markdown()
     assert "Request lookup" in empty
     assert "#311" in empty
-    assert "advanced trace payload fields" in empty
+    assert "server stage timeline" in empty
 
 
 def test_app_wires_wireframe_244_sections_and_safe_empty_state():
