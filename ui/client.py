@@ -416,6 +416,36 @@ class ApiClient:
             params["outcome"] = outcome
         return self.get("/v1/audit", params=params or None)
 
+    def guardrail_decisions(
+        self,
+        *,
+        request_id: Optional[str] = None,
+        guardrail: Optional[str] = None,
+        decision: Optional[str] = None,
+        stage: Optional[str] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        page: int = 1,
+        page_size: int = 25,
+        tenant: Optional[str] = None,
+    ) -> ApiResult:
+        """Read redacted guardrail decision history (#313)."""
+        params: Dict[str, Any] = {"page": page, "page_size": page_size}
+        for key, value in (
+            ("request_id", request_id),
+            ("guardrail", guardrail),
+            ("decision", decision),
+            ("stage", stage),
+            ("tenant", tenant),
+        ):
+            if value:
+                params[key] = value
+        if since is not None:
+            params["since"] = since
+        if until is not None:
+            params["until"] = until
+        return self.get("/v1/guardrails/decisions", params=params)
+
     def audit_export(
         self,
         request_id: Optional[str] = None,
