@@ -63,7 +63,14 @@ def _append_event(
         "stage": stage,
         "message": message,
     }
-    allowed = {"request_id", "failure_type", "failure_tags", "kind", "tenant"}
+    allowed = {
+        "request_id",
+        "failure_type",
+        "failure_tags",
+        "kind",
+        "tenant",
+        "percent",
+    }
     for key, value in details.items():
         if key not in allowed or value in (None, "", [], {}):
             continue
@@ -184,6 +191,44 @@ class OperationJobsService:
         with self._lock:
             return self._get_locked(op_id)
 
+    def update_progress(
+        self,
+        op_id: str,
+        *,
+        stage: str,
+        percent: int,
+        message: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Record deterministic progress for a running operation (issue #317).
+
+        No-op for unknown or terminal operations; never resurrects a cancelled
+        or finished operation. The percent is clamped to ``0..100``.
+        """
+        try:
+            bounded = max(0, min(100, int(percent)))
+        except (TypeError, ValueError):
+            bounded = 0
+        label = message or str(stage).replace("_", " ").capitalize()
+        with self._lock:
+            current = self._get_locked(op_id)
+            if current is None or current.get("status") in TERMINAL_STATUSES:
+                return None
+            current["stage"] = str(stage)
+            current["progress"] = {
+                "stage": str(stage),
+                "percent": bounded,
+                "message": label,
+            }
+            current["updated_at"] = _now()
+            _append_event(
+                current,
+                STATUS_RUNNING,
+                str(stage),
+                label,
+                percent=bounded,
+            )
+            return self._remember(current)
+
     def submit_query(
         self,
         *,
@@ -213,7 +258,7 @@ class OperationJobsService:
             "finished_at": None,
             "updated_at": now,
             "stage": STATUS_QUEUED,
-            "progress": {"stage": STATUS_QUEUED, "message": "Queued"},
+            "progress": {"stage": STATUS_QUEUED, "message": "Queued", "percent": 0},
             "owner": owner,
             "tenant": tenant,
             "workspace": workspace,
@@ -247,8 +292,8 @@ class OperationJobsService:
                 current["started_at"] = current.get("started_at") or _now()
                 current["updated_at"] = _now()
                 current["stage"] = STATUS_RUNNING
-                current["progress"] = {"stage": STATUS_RUNNING, "message": "Running"}
-                _append_event(current, STATUS_RUNNING, "running", "Running")
+                current["progress"] = {"stage": STATUS_RUNNING, "message": "Running", "percent": 0}
+                _append_event(current, STATUS_RUNNING, "running", "Running", percent=0)
                 self._remember(current)
             try:
                 result = runner() or {}
@@ -256,12 +301,18 @@ class OperationJobsService:
                 status = STATUS_FAILED if result.get("error") or failure_type else STATUS_COMPLETED
                 with self._lock:
                     current = self._get_locked(request_id) or dict(entry)
+                    progress: Dict[str, Any] = {
+                        "stage": status,
+                        "message": status.capitalize(),
+                    }
+                    if status == STATUS_COMPLETED:
+                        progress["percent"] = 100
                     current.update(
                         status=status,
                         finished_at=_now(),
                         updated_at=_now(),
                         stage=status,
-                        progress={"stage": status, "message": status.capitalize()},
+                        progress=progress,
                         result=result,
                         error=result.get("error"),
                         failure_type=failure_type,
@@ -274,9 +325,12 @@ class OperationJobsService:
                         status.capitalize(),
                         failure_type=failure_type,
                         failure_tags=result.get("failure_tags"),
+                        percent=100 if status == STATUS_COMPLETED else None,
                     )
                     final = self._remember(current)
             except Exception as exc:  # noqa: BLE001
+                failure_type = getattr(exc, "failure_type", None) or "unknown_failure"
+                failure_tags = list(getattr(exc, "failure_tags", None) or [])
                 with self._lock:
                     current = self._get_locked(request_id) or dict(entry)
                     current.update(
@@ -287,15 +341,16 @@ class OperationJobsService:
                         progress={"stage": STATUS_FAILED, "message": "Failed"},
                         result=None,
                         error=str(exc),
-                        failure_type="unknown_failure",
-                        failure_tags=[],
+                        failure_type=failure_type,
+                        failure_tags=failure_tags,
                     )
                     _append_event(
                         current,
                         STATUS_FAILED,
                         "failed",
                         "Operation failed",
-                        failure_type="unknown_failure",
+                        failure_type=failure_type,
+                        failure_tags=failure_tags,
                     )
                     final = self._remember(current)
             try:
