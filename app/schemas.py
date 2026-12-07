@@ -890,3 +890,98 @@ class OrganizationsResponse(BaseModel):
 class AdminMutationResponse(BaseModel):
     ok: bool = True
     request_id: Optional[str] = None
+
+
+class EvalDatasetInfo(BaseModel):
+    id: str
+    name: str
+    kind: Optional[str] = None
+    format: Optional[str] = None
+    domain: Optional[str] = None
+    description: Optional[str] = None
+    task: Optional[str] = None
+    top_k: Optional[int] = None
+    num_cases: int = 0
+    num_docs: int = 0
+    available: bool = True
+    error: Optional[str] = None
+
+
+class EvalDatasetsResponse(BaseModel):
+    enabled: bool = False
+    runs_enabled: bool = False
+    default_dataset: Optional[str] = None
+    datasets: List[EvalDatasetInfo] = []
+    count: int = 0
+    request_id: Optional[str] = None
+
+
+class DatasetRunSubmitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    top_k: Optional[int] = Field(default=None, ge=1, le=50)
+    evaluator: Optional[str] = None
+    max_cases: Optional[int] = Field(default=None, ge=1)
+    include_case_results: bool = True
+
+
+class DatasetRunSubmitResponse(BaseModel):
+    job_id: str
+    dataset_id: str
+    status: str
+    total_cases: int = 0
+    tenant: Optional[str] = None
+    created_at: Optional[float] = None
+    retry_of: Optional[str] = None
+    resume_of: Optional[str] = None
+    request_id: Optional[str] = None
+
+
+class DatasetRunProgress(BaseModel):
+    stage: Optional[str] = None
+    percent: int = 0
+    message: Optional[str] = None
+
+
+class DatasetRunCaseResult(BaseModel):
+    case_index: int
+    status: str = "completed"
+    metrics: Dict[str, Any] = {}
+    num_retrieved_docs: int = 0
+    cost_usd: float = 0.0
+    latency_ms: float = 0.0
+    failure_type: Optional[str] = None
+    error: Optional[str] = None
+
+
+class DatasetRunEvent(BaseModel):
+    timestamp: Optional[float] = None
+    status: Optional[str] = None
+    stage: Optional[str] = None
+    message: Optional[str] = None
+    percent: Optional[int] = None
+
+
+class DatasetRunStatusResponse(BaseModel):
+    job_id: str
+    dataset_id: str
+    status: str
+    stage: Optional[str] = None
+    progress: DatasetRunProgress = DatasetRunProgress()
+    total_cases: int = 0
+    completed_cases: int = 0
+    failed_cases: int = 0
+    aggregates: Dict[str, Any] = {}
+    case_results: List[DatasetRunCaseResult] = []
+    events: List[DatasetRunEvent] = []
+    error: Optional[str] = None
+    failure_type: Optional[str] = None
+    tenant: Optional[str] = None
+    created_at: Optional[float] = None
+    started_at: Optional[float] = None
+    finished_at: Optional[float] = None
+    updated_at: Optional[float] = None
+    retry_of: Optional[str] = None
+    resume_of: Optional[str] = None
+    cancel_requested: bool = False
+    request_id: Optional[str] = None

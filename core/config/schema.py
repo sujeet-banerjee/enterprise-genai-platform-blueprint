@@ -577,11 +577,22 @@ class EvalDatasetSpec(_OpenModel):
     thresholds: Dict[str, Any] = Field(default_factory=dict)
 
 
+class EvalDatasetRunsConfig(_OpenModel):
+    enabled: bool = True
+    max_workers: Optional[int] = None
+    max_jobs: Optional[int] = None
+    max_cases: Optional[int] = None
+    max_case_results: Optional[int] = None
+    timeout_seconds: Optional[int] = None
+    store_ttl_seconds: Optional[int] = None
+
+
 class EvalDatasetsConfig(_StrictModel):
     enabled: bool = False
     default_dataset: Optional[str] = None
     datasets: Dict[str, Union[EvalDatasetSpec, str]] = Field(default_factory=dict)
     regression: EvalDatasetsRegressionConfig = Field(default_factory=EvalDatasetsRegressionConfig)
+    runs: EvalDatasetRunsConfig = Field(default_factory=EvalDatasetRunsConfig)
 
 
 # -- optimization.yaml (issue #181) -------------------------------------

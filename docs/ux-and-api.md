@@ -55,7 +55,7 @@ non-trivial consumer and living proof that the contract is sufficient.
 
 ## 4. Current state (shipped)
 
-- **HTTP surface** — 64 application routes (see §5) plus the generated `/docs`,
+- **HTTP surface** — 70 application routes (see §5) plus the generated `/docs`,
   `/redoc` and `/openapi.json`, all with typed response models where the payload is
   structured (`app/schemas.py`). Cross-cutting: `/v1` prefix, error
   envelope, `X-Request-ID` echo, optional config-driven API-key stub
@@ -198,6 +198,12 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 | 11 | `POST /v1/evaluate` | Evaluation | active or named evaluator; auto-retrieval; ground truth only when supported |
 | 11a | `GET /v1/eval/trends` | Evaluation | metric trend series/summaries over recent eval points (tenant-scoped) |
 | 11b | `GET /v1/eval/alerts` | Evaluation | regression alerts derived from `eval_datasets.regression` thresholds (firing/warning/critical) |
+| 11c | `GET /v1/eval/datasets` | Evaluation | dataset catalog from `eval_datasets.yaml` (kind/domain/case/doc counts, availability); served even while runs are disabled (#318) |
+| 11d | `POST /v1/eval/datasets/{dataset_id}:run` | Evaluation | 202; bounded background run over a configured dataset (`top_k`, `evaluator`, `max_cases`); owner/tenant scoped (#318) |
+| 11e | `GET /v1/eval/datasets/runs/{job_id}` | Evaluation | status, ordered progress events, aggregates and bounded redacted case results; cancelled runs keep completed cases (#318) |
+| 11f | `POST /v1/eval/datasets/runs/{job_id}:cancel` | Evaluation | request cancellation, applied between cases (#318) |
+| 11g | `POST /v1/eval/datasets/runs/{job_id}:retry` | Evaluation | 202; start a new job for a terminal run (#318) |
+| 11h | `POST /v1/eval/datasets/runs/{job_id}:resume` | Evaluation | 202; resume a cancelled run while preserving completed case rows (#318) |
 | 12 | `POST /v1/experiments` | Evaluation | 202; single run or `compare_embedding_models` / `compare_chunking_strategies` |
 | 13 | `GET /v1/experiments/{exp_id}` | Evaluation | status/result from the bounded experiment store |
 | 14 | `POST /v1/pipeline:rebuild` | What-if | construct-then-swap overrides; gated by `api.allow_rebuild` |
