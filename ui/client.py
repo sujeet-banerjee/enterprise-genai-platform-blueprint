@@ -270,14 +270,129 @@ class ApiClient:
 
     # -- ops --------------------------------------------------------------
 
-    def governance_status(self) -> ApiResult:
-        return self.get("/v1/governance/status")
+    @staticmethod
+    def _ops_filter_params(
+        window_seconds: Optional[float] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+        tenant: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        params: Dict[str, Any] = {}
+        if window_seconds is not None:
+            params["window_seconds"] = window_seconds
+        if since is not None:
+            params["since"] = since
+        if until is not None:
+            params["until"] = until
+        if tenant:
+            params["tenant"] = tenant
+        if app:
+            params["app"] = app
+        if user:
+            params["user"] = user
+        if model:
+            params["model"] = model
+        return params
+
+    def governance_status(
+        self,
+        *,
+        window_seconds: Optional[float] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+        tenant: Optional[str] = None,
+    ) -> ApiResult:
+        """Governance status + spend window with server-side filters (#312)."""
+        params = self._ops_filter_params(
+            window_seconds, since, until, app, user, model, tenant
+        )
+        return self.get("/v1/governance/status", params=params or None)
 
     def trace(self, request_id: str) -> ApiResult:
         return self.get(f"/v1/traces/{request_id}")
 
-    def metrics(self) -> ApiResult:
-        return self.get("/v1/metrics")
+    def metrics(
+        self,
+        *,
+        window_seconds: Optional[float] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+        tenant: Optional[str] = None,
+    ) -> ApiResult:
+        """Aggregate metrics with server-side filters (#312)."""
+        params = self._ops_filter_params(
+            window_seconds, since, until, app, user, model, tenant
+        )
+        return self.get("/v1/metrics", params=params or None)
+
+    def attribution(
+        self,
+        *,
+        window_seconds: Optional[float] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+        tenant: Optional[str] = None,
+    ) -> ApiResult:
+        """Spend + request counts grouped by attribution dimension (#50/#312)."""
+        params = self._ops_filter_params(
+            window_seconds, since, until, app, user, model, tenant
+        )
+        return self.get("/v1/attribution", params=params or None)
+
+    def metrics_models(
+        self,
+        *,
+        window_seconds: Optional[float] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+        tenant: Optional[str] = None,
+        bucket_seconds: Optional[int] = None,
+        max_points: Optional[int] = None,
+    ) -> ApiResult:
+        """Bounded per-model cost/latency series (#312)."""
+        params = self._ops_filter_params(
+            window_seconds, since, until, app, user, model, tenant
+        )
+        if bucket_seconds is not None:
+            params["bucket_seconds"] = bucket_seconds
+        if max_points is not None:
+            params["max_points"] = max_points
+        return self.get("/v1/metrics/models", params=params or None)
+
+    def governance_export(
+        self,
+        *,
+        window_seconds: Optional[float] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+        tenant: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> ApiResult:
+        """Redacted, formula-safe server CSV export (#312)."""
+        params = self._ops_filter_params(
+            window_seconds, since, until, app, user, model, tenant
+        )
+        if limit is not None:
+            params["limit"] = limit
+        return self.get("/v1/governance/export.csv", params=params or None)
 
     def audit(
         self,
