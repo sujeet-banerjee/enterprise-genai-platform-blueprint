@@ -399,6 +399,9 @@ from ui.guardrails import (
     WIREFRAME_CHAIN_SECTION as GUARDRAILS_CHAIN_SECTION,
 )
 from ui.guardrails import (
+    WIREFRAME_DECISIONS_FILTERS as GUARDRAILS_DECISIONS_FILTERS,
+)
+from ui.guardrails import (
     WIREFRAME_DECISIONS_FOOTNOTE as GUARDRAILS_DECISIONS_FOOTNOTE,
 )
 from ui.guardrails import (
@@ -415,7 +418,9 @@ from ui.guardrails import (
 )
 from ui.guardrails import (
     chain_cards_markdown,
+    decision_filter_params,
     decision_history_markdown,
+    decision_history_stats,
     decision_rows,
     wireframe_guardrail_view_models,
     wireframe_hit_rate_markdown,
@@ -3428,8 +3433,58 @@ def screen_guardrails() -> None:
                 )
             else:
                 st.success("Request allowed by the input/output chains.")
+        probe_rows = decision_rows(probe_decisions)
+        if probe_rows:
+            st.markdown(
+                responsive_table_markdown(
+                    probe_rows,
+                    table_markdown=decision_history_markdown(probe_rows),
+                    title_columns=["guardrail"],
+                    class_name="guardrail-decision-history",
+                ),
+                unsafe_allow_html=True,
+            )
 
-    decisions = decision_rows(probe_decisions)
+    st.caption(GUARDRAILS_DECISIONS_FILTERS)
+    d1, d2, d3, d4, d5 = st.columns(5)
+    request_filter = d1.text_input("Request id", key="guardrail_history_request")
+    guardrail_filter = d2.text_input("Guardrail", key="guardrail_history_name")
+    decision_filter = d3.selectbox(
+        "Decision",
+        ["all", "allow", "redact", "block"],
+        key="guardrail_history_decision",
+    )
+    stage_filter = d4.text_input("Stage", key="guardrail_history_stage")
+    windows = time_windows()
+    _ensure_choice("guardrail_history_time", windows)
+    time_filter = d5.selectbox("Time window", windows, key="guardrail_history_time")
+
+    filter_signature = "|".join(
+        [request_filter, guardrail_filter, decision_filter, stage_filter, time_filter]
+    )
+    if st.session_state.get("guardrail_history_signature") != filter_signature:
+        st.session_state.guardrail_history_signature = filter_signature
+        st.session_state.guardrail_history_page = 1
+    page = max(1, int(st.session_state.get("guardrail_history_page", 1)))
+    params = decision_filter_params(
+        time_filter,
+        request_filter,
+        guardrail_filter,
+        decision_filter,
+        stage_filter,
+        page=page,
+        page_size=25,
+    )
+    history_res = api.guardrail_decisions(**params)
+    history: Dict[str, Any] = (
+        history_res.data
+        if history_res.ok and isinstance(history_res.data, dict)
+        else {}
+    )
+    if not history_res.ok:
+        st.warning("Decision history is unavailable; the last error is shown below.")
+
+    decisions = decision_rows(history.get("decisions") or [])
     if decisions:
         st.markdown(
             responsive_table_markdown(
@@ -3442,6 +3497,29 @@ def screen_guardrails() -> None:
         )
     else:
         st.markdown(guardrails_empty_state_markdown(), unsafe_allow_html=True)
+
+    stats = decision_history_stats(history.get("decisions") or [])
+    pages = int(history.get("pages") or 0)
+    total = int(history.get("total") or 0)
+    st.caption(
+        f"Page {page} of {pages or 1} | {total} decision(s) | "
+        f"{stats['replays']} cache replay(s) on this page excluded from hit rate."
+    )
+    previous, following = st.columns(2)
+    if previous.button(
+        "Previous page",
+        disabled=page <= 1,
+        key="guardrail_history_prev",
+    ):
+        st.session_state.guardrail_history_page = page - 1
+        st.rerun()
+    if following.button(
+        "Next page",
+        disabled=page >= max(pages, 1),
+        key="guardrail_history_next",
+    ):
+        st.session_state.guardrail_history_page = page + 1
+        st.rerun()
     st.caption(GUARDRAILS_DECISIONS_FOOTNOTE)
 
 

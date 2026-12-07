@@ -803,6 +803,16 @@ def styles(
   vertical-align: top;
 }}
 .genai-decision-table th {{ color: var(--genai-muted); font-weight: 600; }}
+.genai-replay-marker {{
+  display: inline-block;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--genai-warning);
+  color: var(--genai-warning);
+  font-size: var(--genai-font-caption);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}}
 .genai-raw-record summary {{ cursor: pointer; color: var(--genai-accent); }}
 .genai-raw-record pre {{
   max-height: 14rem;

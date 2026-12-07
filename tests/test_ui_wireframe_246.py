@@ -68,8 +68,10 @@ def test_wireframe_constants_match_approved_svg() -> None:
     assert guardrails.WIREFRAME_CHAIN_CAPTION.startswith("Ordered left to right")
     assert "→" in guardrails.WIREFRAME_CHAIN_FOOTNOTE
     assert "cache hits excluded" in guardrails.WIREFRAME_HIT_RATE_LEGEND
-    assert "backend #313" in guardrails.WIREFRAME_EMPTY_STATE
-    assert "Pure helpers in ui/guardrails.py" in guardrails.WIREFRAME_DECISIONS_FOOTNOTE
+    assert "GET /v1/guardrails/decisions" in guardrails.WIREFRAME_EMPTY_STATE
+    assert "Server history comes from GET /v1/guardrails/decisions" in (
+        guardrails.WIREFRAME_DECISIONS_FOOTNOTE
+    )
 
 
 def test_wireframe_chain_cards_match_wireframe_order_and_redaction() -> None:
@@ -108,10 +110,11 @@ def test_wireframe_hit_rate_markdown_renders_rows_and_escapes_labels() -> None:
     assert guardrails.wireframe_hit_rate_markdown([]).startswith('<div class="genai-muted">')
 
 
-def test_wireframe_empty_state_is_safe_and_names_backend_dependency() -> None:
+def test_wireframe_empty_state_is_safe_and_names_server_endpoint() -> None:
     html = guardrails.wireframe_empty_state_markdown()
-    assert "Decision history is unavailable" in html
-    assert "#313" in html
+    assert "No guardrail decisions match these filters" in html
+    assert "GET /v1/guardrails/decisions" in html
+    assert "#313" not in html
     assert "<script>" not in html
     assert "sk-" not in html
 

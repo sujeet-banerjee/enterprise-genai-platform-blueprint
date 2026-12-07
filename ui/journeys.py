@@ -23,7 +23,7 @@ from ui.workspace import reset_workspace_state
 DEMO_REQUEST_ID = "demo-request-0001"
 DEMO_QUERY = "What is retrieval augmented generation?"
 DEMO_TIMESTAMP = "2026-11-13T09:00:00+00:00"
-DEMO_EPOCH = 1763024400.0
+DEMO_EPOCH = 1794560400.0
 
 DOC_BASE_URL = (
     "https://github.com/sujeet-banerjee/enterprise-genai-platform-blueprint/blob/main/"
@@ -625,6 +625,44 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             "input": [{"provider": "injection", "stage": "input"}],
             "output": [{"provider": "deny_list", "stage": "output"}],
             "errors": [],
+        }
+    if path == "/v1/guardrails/decisions":
+        decisions = [
+            {
+                "request_id": DEMO_REQUEST_ID,
+                "tenant": DEMO_TENANT,
+                "guardrail": "injection",
+                "decision": "block",
+                "stage": "input",
+                "labels": ["prompt_injection"],
+                "reason": "Instruction override detected.",
+                "timestamp": 1794560400.0,
+                "replayed": False,
+            },
+            {
+                "request_id": DEMO_REQUEST_ID,
+                "tenant": DEMO_TENANT,
+                "guardrail": "deny_list",
+                "decision": "redact",
+                "stage": "output",
+                "labels": ["pii"],
+                "reason": "Redacted sensitive value.",
+                "timestamp": 1794560401.0,
+                "replayed": True,
+            },
+        ]
+        return {
+            "decisions": decisions,
+            "total": len(decisions),
+            "page": 1,
+            "page_size": 25,
+            "pages": 1,
+            "has_more": False,
+            "filters": {},
+            "since": None,
+            "until": None,
+            "tenant": DEMO_TENANT,
+            "request_id": "",
         }
     if path == "/v1/access":
         return {
