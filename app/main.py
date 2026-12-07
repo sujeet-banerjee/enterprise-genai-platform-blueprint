@@ -20,6 +20,7 @@ from app.bootstrap import (
     load_config,
     validate_startup_configs,
 )
+from app.dataset_api import EvalDatasetService, register_dataset_routes
 from app.evaluation_api import EvaluationService, register_evaluation_routes
 from app.introspection import IntrospectionService
 from app.operations_api import operation_owner, register_operations_routes
@@ -114,6 +115,7 @@ IDENTITY_CONFIG_PATH = CONFIG_DIR / "identity.yaml"
 AUTH_PROVIDERS_CONFIG_PATH = CONFIG_DIR / "auth_providers.yaml"
 ATTRIBUTION_CONFIG_PATH = CONFIG_DIR / "attribution.yaml"
 ACL_CONFIG_PATH = CONFIG_DIR / "acl.yaml"
+EVAL_DATASETS_CONFIG_PATH = CONFIG_DIR / "eval_datasets.yaml"
 
 # Endpoints that never require an API key (liveness/readiness + OpenAPI docs).
 _PUBLIC_PATHS = {"/health", "/ready", "/metrics", "/docs", "/redoc", "/openapi.json"}
@@ -290,6 +292,7 @@ def create_app(
     auth_providers_config_path: Path = AUTH_PROVIDERS_CONFIG_PATH,
     attribution_config_path: Path = ATTRIBUTION_CONFIG_PATH,
     acl_config_path: Path = ACL_CONFIG_PATH,
+    eval_datasets_config_path: Path = EVAL_DATASETS_CONFIG_PATH,
     persistence_config_path: Path = PERSISTENCE_CONFIG_PATH,
     pipeline_builder: Callable[..., RAGPipeline] = build_pipeline,
 ) -> FastAPI:
@@ -484,6 +487,12 @@ def create_app(
             store=_exp_store,
             trend_store=application.state.eval_trends,
         )
+        application.state.dataset_runs = EvalDatasetService(
+            eval_datasets_config_path,
+            evaluation_service=application.state.evaluate,
+            store=_exp_store,
+            tenancy_enabled=bool(getattr(tenant_resolver, "enabled", False)),
+        )
         # Prometheus collector (issue #44): optional dependency; a no-op when
         # prometheus-client is not installed.
         application.state.telemetry = PrometheusCollector()
@@ -547,6 +556,9 @@ def create_app(
             yield
         finally:
             application.state.ready = False
+            dataset_service = getattr(application.state, "dataset_runs", None)
+            if dataset_service is not None:
+                dataset_service.shutdown()
             evaluation_service = getattr(application.state, "evaluate", None)
             if evaluation_service is not None:
                 evaluation_service.shutdown()
@@ -595,6 +607,8 @@ def create_app(
         if path == "/v1/query:batch":
             return "batch"
         if path == "/v1/evaluate":
+            return "evaluate"
+        if path.startswith("/v1/eval/datasets"):
             return "evaluate"
         if path == "/v1/experiments" or path.startswith("/v1/experiments/"):
             return "experiment"
@@ -1594,6 +1608,7 @@ def create_app(
         return GuardrailsResponse(**service.list_guardrails())
 
     register_evaluation_routes(application, _error_envelope)
+    register_dataset_routes(application, _error_envelope)
     register_whatif_routes(application, _error_envelope)
 
     def _record_operation_completion(request: Request, final: dict) -> None:
