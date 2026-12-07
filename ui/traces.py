@@ -33,8 +33,8 @@ WIREFRAME_DRILLDOWN_SECTION = "Drill-down"
 WIREFRAME_EVIDENCE_SECTION = "Evidence pack"
 WIREFRAME_SPAN_LABEL = "Spans"
 WIREFRAME_EMPTY_STATE = (
-    "No trace loaded. Enter a request id to inspect an existing trace; "
-    "advanced trace payload fields remain backend issue #311."
+    "No trace loaded. Enter a request id to inspect an existing trace and its "
+    "server stage timeline and evidence pack (#311)."
 )
 WIREFRAME_FOOTNOTE = (
     "Pure helpers in ui/traces.py; raw trace/evidence only in labeled expanders; "
@@ -63,7 +63,50 @@ def _num(v: Any) -> Optional[float]:
     return float(v)
 
 
+def _server_stage_rows(item: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """Normalize the server ``stages[]`` timeline (#311) when present."""
+    raw = item.get("stages")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    rows: List[Dict[str, Any]] = []
+    for stage in raw:
+        if not isinstance(stage, Mapping):
+            continue
+        name = stage.get("name") or stage.get("stage")
+        if not name:
+            continue
+        duration = _num(stage.get("duration_ms"))
+        if duration is None:
+            duration = _num(stage.get("ms"))
+        start = _num(stage.get("start_ms"))
+        share = _num(stage.get("share_pct"))
+        rows.append(
+            {
+                "stage": str(name),
+                "ms": float(duration or 0.0),
+                "duration_ms": float(duration or 0.0),
+                "start_ms": start,
+                "share_pct": share,
+                "count": stage.get("count"),
+                "status": stage.get("status"),
+                "span_id": stage.get("span_id"),
+            }
+        )
+    return rows
+
+
 def build_timeline(item: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    server_rows = _server_stage_rows(item)
+    if server_rows:
+        total = sum(row["duration_ms"] for row in server_rows) or 0.0
+        for row in server_rows:
+            share = row.get("share_pct")
+            row["pct"] = (
+                round(float(share), 1)
+                if share is not None
+                else (round(row["duration_ms"] / total * 100.0, 1) if total else 0.0)
+            )
+        return server_rows
     latency = item.get("latency") or {}
     stages = latency.get("stages") or {}
     rows = []
@@ -81,13 +124,76 @@ def build_timeline(item: Mapping[str, Any]) -> List[Dict[str, Any]]:
         if ms == 0.0 and stage not in stages:
             continue
         pct = round((ms / total * 100.0), 1) if total > 0 else 0.0
-        rows.append({"stage": stage, "ms": ms, "pct": pct, "count": info.get("count")})
+        rows.append(
+            {
+                "stage": stage,
+                "ms": ms,
+                "pct": pct,
+                "share_pct": pct,
+                "duration_ms": ms,
+                "start_ms": None,
+                "count": info.get("count"),
+                "status": None,
+                "span_id": None,
+            }
+        )
     if not rows and total > 0:
-        rows.append({"stage": "total", "ms": total, "pct": 100.0, "count": None})
+        rows.append(
+            {
+                "stage": "total",
+                "ms": total,
+                "pct": 100.0,
+                "share_pct": 100.0,
+                "duration_ms": total,
+                "start_ms": 0.0,
+                "count": None,
+                "status": None,
+                "span_id": None,
+            }
+        )
     return rows
 
 
 def build_waterfall(item: Mapping[str, Any], bar_width: int = 28) -> List[Dict[str, Any]]:
+    server_rows = _server_stage_rows(item)
+    if server_rows:
+        total = sum(row["duration_ms"] for row in server_rows) or 0.0
+        rows: List[Dict[str, Any]] = []
+        for row in sorted(
+            server_rows,
+            key=lambda row: (
+                row["start_ms"] if row["start_ms"] is not None else 0.0,
+                row["stage"],
+            ),
+        ):
+            start = float(row["start_ms"] or 0.0)
+            duration = max(0.0, float(row["duration_ms"] or 0.0))
+            share = row.get("share_pct")
+            pct = (
+                round(float(share), 1)
+                if share is not None
+                else (round(duration / total * 100.0, 1) if total else 0.0)
+            )
+            filled = (
+                min(bar_width, int(round(duration / total * bar_width)))
+                if duration and total
+                else 0
+            )
+            rows.append(
+                {
+                    "stage": row["stage"],
+                    "start_ms": round(start, 3),
+                    "end_ms": round(start + duration, 3),
+                    "duration_ms": round(duration, 3),
+                    "pct": pct,
+                    "share_pct": pct,
+                    "count": row.get("count"),
+                    "status": row.get("status"),
+                    "span_id": row.get("span_id"),
+                    "bar": "[" + ("#" * filled) + ("." * (bar_width - filled)) + "]",
+                }
+            )
+        return rows
     latency = item.get("latency") or {}
     if not isinstance(latency, Mapping):
         latency = {}

@@ -4592,9 +4592,13 @@ def _render_evidence_pack(
     if gov_res.ok:
         governance_data = gov_res.data
     audit_events: List[Dict[str, Any]] = []
-    audit_res = api.audit(limit=200)
+    audit_res = api.audit(limit=200, request_id=rid or None)
     if audit_res.ok:
         audit_events = list(audit_res.data.get("events") or [])
+    server_pack: Optional[Dict[str, Any]] = None
+    evidence_res = api.audit_evidence(request_id=rid) if rid else None
+    if evidence_res is not None and evidence_res.ok:
+        server_pack = redact_payload(evidence_res.data)
     pack = build_evidence_pack(
         request_id=rid,
         trace=trace,
@@ -4606,11 +4610,16 @@ def _render_evidence_pack(
         generated_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
         annotation=annotation,
     )
+    if server_pack:
+        pack["server_evidence"] = server_pack
     st.subheader(WIREFRAME_EVIDENCE_SECTION)
     st.caption(
-        "Evidence pack: redacted JSON/Markdown bundle for incident review: summary, timeline, matching audit "
-        "events, metrics scope and (when loaded) the comparison with the other request."
+        "Evidence pack: redacted JSON/Markdown bundle for incident review: server evidence summary, summary, "
+        "timeline, matching audit events, metrics scope and (when loaded) the comparison with the other request."
     )
+    if server_pack:
+        with st.expander("Server evidence summary (redacted)"):
+            st.json(server_pack)
     payload = json.dumps(pack, indent=2, default=str)
     markdown = evidence_pack_markdown(pack)
     d1, d2 = st.columns(2)
