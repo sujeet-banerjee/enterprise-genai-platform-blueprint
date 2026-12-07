@@ -910,6 +910,63 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             "observability": copy.deepcopy(DEMO_RESULT["observability"]),
             "demo": True,
         }
+    if path == "/v1/metrics/models":
+        return {
+            "models": [
+                {
+                    "model": "demo-llm",
+                    "requests": 1,
+                    "successes": 1,
+                    "failures": 0,
+                    "cost_usd": 0.00042,
+                    "latency_ms": {
+                        "count": 1,
+                        "mean": 700.0,
+                        "p50": 700.0,
+                        "p95": 700.0,
+                    },
+                    "series": [
+                        {
+                            "bucket_start": 0.0,
+                            "requests": 1,
+                            "failures": 0,
+                            "cost_usd": 0.00042,
+                            "mean_latency_ms": 700.0,
+                        }
+                    ],
+                }
+            ],
+            "window_seconds": 3600.0,
+            "bucket_seconds": 3600.0,
+            "max_points": 120,
+            "filters": {},
+            "tenant": DEMO_TENANT,
+            "demo": True,
+        }
+    if path == "/v1/attribution":
+        return {
+            "window_seconds": 3600.0,
+            "total_requests": 1,
+            "total_cost_usd": 0.00042,
+            "by_tenant": {
+                DEMO_TENANT: {"requests": 1, "failures": 0, "cost_usd": 0.00042}
+            },
+            "by_app": {"demo-app": {"requests": 1, "failures": 0, "cost_usd": 0.00042}},
+            "by_user": {"demo-user": {"requests": 1, "failures": 0, "cost_usd": 0.00042}},
+            "by_workspace": {},
+            "by_cost_center": {},
+            "tenant": DEMO_TENANT,
+            "demo": True,
+        }
+    if path == "/v1/governance/export.csv":
+        return {
+            "raw": (
+                "timestamp,tenant,app,user,model,outcome,cost_usd,latency_ms,request_id\n"
+                f"{DEMO_TIMESTAMP},{DEMO_TENANT},demo-app,demo-user,demo-llm,success,"
+                f"0.00042,842.0,{DEMO_REQUEST_ID}\n"
+            ),
+            "demo": True,
+        }
     if path == "/v1/metrics":
         return {
             "total_runs": 1,

@@ -38,8 +38,8 @@ def test_wireframe_constants_match_approved_svg() -> None:
     assert governance.WIREFRAME_FAILURES_SECTION == "Failures by type"
     assert governance.WIREFRAME_GUARDRAILS_SECTION == "Guardrail decisions"
     assert "cache hits excluded" in governance.WIREFRAME_GUARDRAIL_LEGEND
-    assert "Export: JSON / CSV" in governance.WIREFRAME_FILTERS_CAPTION
-    assert "backend #312" in governance.WIREFRAME_EMPTY_STATE
+    assert "Export: server CSV / JSON" in governance.WIREFRAME_FILTERS_CAPTION
+    assert "#312" not in governance.WIREFRAME_EMPTY_STATE
     assert "Pure helpers in ui/governance.py" in governance.WIREFRAME_FOOTNOTE
 
 
@@ -96,11 +96,12 @@ def test_wireframe_guardrail_markdown_has_decisions_legend_and_escaping() -> Non
     assert "Allow" in html and "Redact" in html and "Block" in html
 
 
-def test_wireframe_empty_state_is_safe_and_names_backend_dependency() -> None:
+def test_wireframe_empty_state_is_safe_and_free_of_stale_backend_copy() -> None:
     html = governance.wireframe_empty_state_markdown()
     assert "Governance status and metrics are unavailable" in html
-    assert "#312" in html
-    assert "disabled" in html
+    assert "resume when the API responds" in html
+    assert "#312" not in html
+    assert "backend" not in html
     assert "$0.0000" not in html
 
 

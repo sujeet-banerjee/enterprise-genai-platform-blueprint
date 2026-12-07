@@ -333,10 +333,16 @@ from ui.feedback_view import (
     wireframe_feedback_view_models,
 )
 from ui.governance import (
+    WIREFRAME_ATTRIBUTION_SECTION as GOVERNANCE_ATTRIBUTION_SECTION,
+)
+from ui.governance import (
     WIREFRAME_COST_FOOTNOTE as GOVERNANCE_COST_FOOTNOTE,
 )
 from ui.governance import (
     WIREFRAME_COST_SECTION as GOVERNANCE_COST_SECTION,
+)
+from ui.governance import (
+    WIREFRAME_EXPORT_CAPTION as GOVERNANCE_EXPORT_CAPTION,
 )
 from ui.governance import (
     WIREFRAME_FAILURES_SECTION as GOVERNANCE_FAILURES_SECTION,
@@ -360,11 +366,19 @@ from ui.governance import (
     WIREFRAME_MOCKUP_LABEL as GOVERNANCE_MOCKUP_LABEL,
 )
 from ui.governance import (
+    WIREFRAME_SERIES_CAPTION as GOVERNANCE_SERIES_CAPTION,
+)
+from ui.governance import (
+    WIREFRAME_SERIES_SECTION as GOVERNANCE_SERIES_SECTION,
+)
+from ui.governance import (
+    attribution_rows,
     cost_chart_markdown,
     failure_chart_markdown,
-    filter_metrics,
     metrics_to_csv,
     metrics_to_json,
+    model_series_rows,
+    server_filter_params,
     time_windows,
     wireframe_alert_markdown,
     wireframe_governance_view_models,
@@ -3125,24 +3139,52 @@ def screen_governance() -> None:
     focus = clean_request_id(st.session_state.get("gov_request_id"))
     if focus:
         st.info(f"Evidence focus: request_id={focus}")
-        f1, f2 = st.columns(2)
-        if f1.button("Open trace for this request", key="gov_open_trace"):
+        focused, cleared = st.columns(2)
+        if focused.button("Open trace for this request", key="gov_open_trace"):
             _open_evidence(TRACE_SCREEN, focus)
-        if f2.button("Clear evidence focus", key="gov_clear_focus"):
+        if cleared.button("Clear evidence focus", key="gov_clear_focus"):
             st.session_state.gov_request_id = ""
             st.rerun()
 
+    st.subheader("Server filters")
+    f1, f2, f3, f4, f5 = st.columns(5)
+    windows = time_windows()
+    _ensure_choice("gov_time_range", windows)
+    tw = f1.selectbox("Time window", windows, key="gov_time_range")
+    tenant = f2.text_input("Tenant", key="gov_tenant")
+    app = f3.text_input("App", key="gov_app")
+    user = f4.text_input("User", key="gov_user")
+    model = f5.text_input("Model", key="gov_model")
+    params = server_filter_params(
+        tw, tenant=tenant, app=app, user=user, model=model
+    )
+    st.caption(
+        f"{GOVERNANCE_FILTERS_CAPTION} | selected: time range={tw} "
+        f"tenant={tenant or '*'} app={app or '*'} user={user or '*'} "
+        f"model={model or '*'}"
+    )
+
     gov_status: Dict[str, Any] = {}
-    status = api.governance_status()
+    status = api.governance_status(**params)
     if require_ok(status):
         gov_status = status.data or {}
         st.session_state.last_governance_seen = True
 
     metrics: Dict[str, Any] = {}
-    metrics_res = api.metrics()
+    metrics_res = api.metrics(**params)
     if require_ok(metrics_res):
         metrics = metrics_res.data or {}
         st.session_state.last_metrics = metrics
+
+    series: Dict[str, Any] = {}
+    series_res = api.metrics_models(**params, max_points=120)
+    if series_res.ok:
+        series = series_res.data or {}
+
+    attribution: Dict[str, Any] = {}
+    attribution_res = api.attribution(**params)
+    if attribution_res.ok:
+        attribution = attribution_res.data or {}
 
     views = wireframe_governance_view_models(gov_status, metrics)
     if views["empty"]:
@@ -3191,36 +3233,80 @@ def screen_governance() -> None:
             "`genai_guardrail_blocks_total`."
         )
 
+        st.subheader(GOVERNANCE_SERIES_SECTION)
+        st.caption(GOVERNANCE_SERIES_CAPTION)
+        series_rows = model_series_rows(series)
+        if series_rows:
+            st.markdown(
+                responsive_table_markdown(
+                    series_rows,
+                    columns=[
+                        "model",
+                        "requests",
+                        "failures",
+                        "cost",
+                        "p50_ms",
+                        "p95_ms",
+                        "points",
+                    ],
+                    title_columns=["model"],
+                    class_name="governance-model-series",
+                ),
+                unsafe_allow_html=True,
+            )
+        else:
+            st.info("No per-model series in the selected window.")
+
+        st.subheader(GOVERNANCE_ATTRIBUTION_SECTION)
+        attribution_table = attribution_rows(attribution)
+        if attribution_table:
+            st.markdown(
+                responsive_table_markdown(
+                    attribution_table,
+                    columns=["dimension", "name", "requests", "failures", "cost"],
+                    title_columns=["name"],
+                    class_name="governance-attribution",
+                ),
+                unsafe_allow_html=True,
+            )
+        else:
+            st.info("No attribution rows in the selected window.")
+
         with st.expander("Spend window (raw)", expanded=False):
             st.json(gov_status.get("window", {}))
 
-        if metrics:
-            st.subheader("Metrics filters & export")
-            f1, f2, f3, f4 = st.columns(4)
-            windows = time_windows()
-            _ensure_choice("gov_time_range", windows)
-            tw = f1.selectbox("Time range", windows, key="gov_time_range")
-            tenant = f2.text_input("Tenant (filter)", key="gov_tenant")
-            app = f3.text_input("App (filter)", key="gov_app")
-            user = f4.text_input("User (filter)", key="gov_user")
-            _ = filter_metrics(metrics, tenant=tenant, app=app, user=user)
-            st.caption(
-                f"{GOVERNANCE_FILTERS_CAPTION} | selected: time range={tw} "
-                f"tenant={tenant or '*'} app={app or '*'} user={user or '*'}"
-            )
-            e1, e2 = st.columns(2)
+        st.subheader("Export & evidence")
+        st.caption(GOVERNANCE_EXPORT_CAPTION)
+        export_res = api.governance_export(**params)
+        server_csv = (
+            str((export_res.data or {}).get("raw") or "") if export_res.ok else ""
+        )
+        e1, e2 = st.columns(2)
+        if server_csv:
             e1.download_button(
-                "Download JSON",
-                data=metrics_to_json(metrics),
-                file_name="metrics.json",
-                mime="application/json",
+                "Download server CSV",
+                data=server_csv,
+                file_name="governance-export.csv",
+                mime="text/csv",
+                key="gov_download_server_csv",
             )
-            e2.download_button(
-                "Download CSV",
+            if export_res.request_id:
+                st.caption(f"Server export request id: {export_res.request_id}")
+        else:
+            e1.download_button(
+                "Download CSV (local fallback)",
                 data=metrics_to_csv(metrics),
                 file_name="metrics.csv",
                 mime="text/csv",
+                key="gov_download_local_csv",
             )
+        e2.download_button(
+            "Download JSON",
+            data=metrics_to_json(metrics),
+            file_name="metrics.json",
+            mime="application/json",
+            key="gov_download_json",
+        )
 
     with st.expander("Prometheus scrape (advanced)", expanded=False):
         scrape = api.prometheus_metrics()
