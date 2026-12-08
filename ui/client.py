@@ -184,6 +184,32 @@ class ApiClient:
             payload["flag_run"] = True
         return self.post("/v1/operations/query", payload)
 
+    def rebuild_and_run(
+        self,
+        query: str,
+        top_k: Optional[int] = None,
+        include_trace: bool = True,
+        rerank: Optional[bool] = None,
+        flag_run: bool = False,
+        overrides: Optional[Dict[str, Any]] = None,
+        governance: Optional[Dict[str, Any]] = None,
+        allow_governance_override: bool = False,
+    ) -> ApiResult:
+        """Swap to a rebuilt pipeline and run one query as an async operation (#317)."""
+        payload: Dict[str, Any] = {"query": query, "include_trace": include_trace}
+        if top_k is not None:
+            payload["top_k"] = top_k
+        if rerank is not None:
+            payload["rerank"] = rerank
+        if flag_run:
+            payload["flag_run"] = True
+        if overrides:
+            payload["overrides"] = overrides
+        if governance is not None:
+            payload["governance"] = governance
+            payload["allow_governance_override"] = allow_governance_override
+        return self.post("/v1/operations:rebuild-and-run", payload)
+
     def operation(self, op_id: str) -> ApiResult:
         """Poll one owner-scoped async operation."""
         return self.get(f"/v1/operations/{op_id}")
@@ -227,7 +253,7 @@ class ApiClient:
         return self.get(f"/v1/operations/{op_id}:events")
 
     def cancel_operation(self, op_id: str) -> ApiResult:
-        """Cancel a queued query operation; running/terminal operations return 409."""
+        """Cancel a queued query/rebuild operation; running/terminal operations return 409."""
         return self.post(f"/v1/operations/{op_id}:cancel")
 
     # -- evaluation / experiments ----------------------------------------

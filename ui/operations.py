@@ -62,6 +62,13 @@ def normalize_operation(operation: Optional[Mapping[str, Any]]) -> Dict[str, Any
     status = str(source.get("status") or "queued").strip().lower() or "queued"
     raw_progress = source.get("progress")
     progress: Mapping[str, Any] = raw_progress if isinstance(raw_progress, dict) else {}
+    raw_percent = progress.get("percent")
+    try:
+        percent: Optional[int] = (
+            max(0, min(100, int(raw_percent))) if raw_percent is not None else None
+        )
+    except (TypeError, ValueError):
+        percent = None
     return {
         "id": str(source.get("id") or source.get("request_id") or ""),
         "request_id": str(source.get("request_id") or source.get("id") or ""),
@@ -69,6 +76,7 @@ def normalize_operation(operation: Optional[Mapping[str, Any]]) -> Dict[str, Any
         "status": status,
         "stage": str(source.get("stage") or progress.get("stage") or status),
         "message": str(progress.get("message") or status.capitalize()),
+        "percent": percent,
         "created_at": source.get("created_at"),
         "started_at": source.get("started_at"),
         "finished_at": source.get("finished_at"),
@@ -111,6 +119,90 @@ def operation_failure(operation: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
         "failure_type": normalized["failure_type"],
         "failure_tags": normalized["failure_tags"],
     }
+
+
+def rebuild_run_result(operation: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+    """Normalize the redacted rebuild-and-run result for display (#317)."""
+    item = normalize_operation(operation)
+    result = operation_result(item)
+    components = result.get("components")
+    overrides = result.get("applied_overrides")
+    safe_components = {
+        str(key): str(value)
+        for key, value in (components if isinstance(components, Mapping) else {}).items()
+        if value not in (None, "")
+    }
+    safe_overrides = {
+        str(key): str(value)
+        for key, value in (overrides if isinstance(overrides, Mapping) else {}).items()
+        if value not in (None, "")
+    }
+    return {
+        "request_id": item["request_id"],
+        "status": item["status"],
+        "stage": item["stage"],
+        "percent": item["percent"],
+        "config_revision": result.get("config_revision"),
+        "components": safe_components,
+        "applied_overrides": safe_overrides,
+        "governance_overrides_applied": bool(
+            result.get("governance_overrides_applied")
+        ),
+        "query_status": result.get("query_status"),
+        "has_query_result": bool(result.get("query")),
+        "error": str(result.get("error") or item["error"] or "")[:300],
+        "failure_type": str(result.get("failure_type") or item["failure_type"] or "")[
+            :120
+        ],
+    }
+
+
+def rebuild_run_result_rows(
+    operation: Optional[Mapping[str, Any]],
+) -> List[Dict[str, str]]:
+    """Return compact key/value rows for the rebuild-and-run result card."""
+    summary = rebuild_run_result(operation)
+    rows = [
+        {"field": "Config revision", "value": summary["config_revision"] or "-"},
+        {
+            "field": "Governance overrides",
+            "value": "applied" if summary["governance_overrides_applied"] else "-",
+        },
+        {"field": "Query status", "value": summary["query_status"] or "-"},
+    ]
+    for key, value in summary["components"].items():
+        rows.append({"field": f"Component - {key}", "value": value})
+    for key, value in summary["applied_overrides"].items():
+        rows.append({"field": f"Override - {key}", "value": value})
+    if summary["failure_type"] or summary["error"]:
+        rows.append(
+            {
+                "field": "Failure",
+                "value": summary["failure_type"] or summary["error"],
+            }
+        )
+    return rows
+
+
+def rebuild_run_result_table_markdown(
+    operation: Optional[Mapping[str, Any]],
+) -> str:
+    """Render the rebuild-and-run result rows with escaped HTML."""
+    rows = rebuild_run_result_rows(operation)
+    if not rows:
+        return '<p class="genai-muted">No rebuild result recorded yet.</p>'
+    body = "".join(
+        "<tr>"
+        f"<th>{escape(str(row['field']), quote=True)}</th>"
+        f"<td>{escape(str(row['value']), quote=True)}</td>"
+        "</tr>"
+        for row in rows
+    )
+    return (
+        '<div class="genai-table-scroll">'
+        f'<table class="genai-table">{body}</table>'
+        "</div>"
+    )
 
 
 def format_operation_time(value: Any) -> str:
@@ -314,16 +406,16 @@ def operation_timeline_markdown(events: Iterable[Mapping[str, Any]]) -> str:
 
 
 def operation_can_cancel(operation: Optional[Mapping[str, Any]]) -> bool:
-    """Only queued query operations may be cancelled through the public API."""
+    """Only queued query/rebuild operations may be cancelled through the API."""
     item = normalize_operation(operation)
-    return item["kind"] == "query" and item["status"] == "queued"
+    return item["kind"] in ("query", "rebuild_and_run") and item["status"] == "queued"
 
 
 def operation_cancel_confirmation(operation: Optional[Mapping[str, Any]]) -> str:
     """Name the consequence before a destructive cancel action."""
     item = normalize_operation(operation)
     if not operation_can_cancel(item):
-        return "Only queued query operations can be cancelled."
+        return "Only queued query or rebuild operations can be cancelled."
     return (
         f"Cancel queued operation {item['request_id'] or item['id']}? "
         "It will not run; this cannot be undone."

@@ -477,6 +477,8 @@ from ui.operations import (
     operations_summary,
     operations_table_markdown,
     pending_operation_markdown,
+    rebuild_run_result_rows,
+    rebuild_run_result_table_markdown,
 )
 from ui.overview import (
     WIREFRAME_COMPONENTS_SECTION,
@@ -936,6 +938,22 @@ def _operations_panel_body(api: ApiClient) -> None:
         next((op for op in operations if str(op.get("id") or op.get("request_id")) == selected_id), {})
     )
     st.markdown(operation_progress_markdown(selected), unsafe_allow_html=True)
+    if selected.get("percent") is not None:
+        progress_kind = (
+            "rebuild" if selected.get("kind") == "rebuild_and_run" else "query"
+        )
+        st.markdown(
+            progress_markdown(
+                progress_model(
+                    progress_kind,
+                    done=selected["percent"],
+                    total=100,
+                    status=selected.get("status") or "running",
+                    detail=f"{selected.get('stage') or '-'} - {selected.get('message') or '-'}",
+                )
+            ),
+            unsafe_allow_html=True,
+        )
     st.caption(
         f"Tenant: {selected.get('tenant') or '-'} · Owner: this session · "
         f"Created: {format_operation_time(selected.get('created_at'))}"
@@ -961,7 +979,7 @@ def _operations_panel_body(api: ApiClient) -> None:
     elif selected.get("kind") == "experiment":
         st.caption("Experiment operations are read-only here.")
     elif selected.get("status") != "queued":
-        st.caption("Only queued query operations can be cancelled.")
+        st.caption("Only queued query or rebuild operations can be cancelled.")
 
     events_result = api.operation_events(selected_id)
     if events_result.ok:
@@ -972,6 +990,16 @@ def _operations_panel_body(api: ApiClient) -> None:
         _failure_taxonomy(events_result)
 
     result_payload = operation_result(selected)
+    if selected.get("kind") == "rebuild_and_run" and result_payload:
+        st.markdown("**Rebuild and run result**")
+        st.markdown(
+            responsive_table_markdown(
+                rebuild_run_result_rows(selected),
+                table_markdown=rebuild_run_result_table_markdown(selected),
+                class_name="rebuild-run",
+            ),
+            unsafe_allow_html=True,
+        )
     if result_payload:
         with st.expander("Result (redacted)", expanded=False):
             st.markdown(
@@ -2338,6 +2366,14 @@ def screen_compare() -> None:
     )
     query = st.text_input("Query", key="cmp_query")
 
+    def _compare_overrides() -> Dict[str, Any]:
+        overrides: Dict[str, Any] = {}
+        if metric != "(keep)":
+            overrides["similarity_metric"] = metric
+        if retriever != "(keep)":
+            overrides["default_retriever"] = retriever
+        return overrides
+
     rebuild_action = action_model(
         "Apply what-if & run",
         "admin",
@@ -2346,11 +2382,7 @@ def screen_compare() -> None:
     _render_trust_banner("admin_confirm", rebuild_action["detail"])
     _render_action_hint(rebuild_action)
     if st.button(rebuild_action["label"], key="cmp_run", **button_kwargs(rebuild_action)):
-        overrides = {}
-        if metric != "(keep)":
-            overrides["similarity_metric"] = metric
-        if retriever != "(keep)":
-            overrides["default_retriever"] = retriever
+        overrides = _compare_overrides()
         before_ready = api.ready()
         before_config = api.effective_config()
         rebuild_progress = _render_progress("rebuild")
@@ -2399,6 +2431,51 @@ def screen_compare() -> None:
         after = api.query(query, include_trace=False)
         if require_ok(after):
             _render_query_result(after.data, query)
+
+    st.subheader("Tracked rebuild and run")
+    tracked_action = action_model(
+        "Track rebuild & run",
+        "admin",
+        detail=(
+            "Runs the same pipeline swap and query as one owner-scoped async "
+            "operation with stage progress."
+        ),
+    )
+    _render_action_hint(tracked_action)
+    st.caption(
+        "Submit the override and query above as one operation, then track "
+        "progress, lifecycle events and cancel in the Operations panel."
+    )
+    if st.button(
+        tracked_action["label"],
+        key="cmp_tracked_run",
+        **button_kwargs(tracked_action),
+    ):
+        if not query.strip():
+            st.warning("Enter a query before tracking a rebuild and run.")
+        else:
+            tracked = api.rebuild_and_run(
+                query=query.strip(),
+                overrides=_compare_overrides(),
+            )
+            if not tracked.ok:
+                _failure_taxonomy(tracked)
+            else:
+                submitted = tracked.data or {}
+                op_id = str(submitted.get("id") or submitted.get("request_id") or "")
+                if op_id:
+                    st.session_state.ops_selected_id = op_id
+                    st.session_state.ops_page = 1
+                st.success(
+                    f"Tracked rebuild and run queued as {op_id or 'operation'}."
+                )
+                st.markdown(
+                    pending_operation_markdown(submitted), unsafe_allow_html=True
+                )
+                if op_id:
+                    _render_evidence_links(
+                        op_id, key_prefix="cmp_tracked_rebuild"
+                    )
 
     _render_saved_views("compare")
 

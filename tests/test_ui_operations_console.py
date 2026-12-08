@@ -128,8 +128,9 @@ def test_operation_events_and_timeline_are_redacted_and_bounded() -> None:
     assert "queued" in html
 
 
-def test_cancel_operation_only_allows_queued_query() -> None:
+def test_cancel_operation_only_allows_queued_query_or_rebuild() -> None:
     assert operation_can_cancel({"kind": "query", "status": "queued"})
+    assert operation_can_cancel({"kind": "rebuild_and_run", "status": "queued"})
     assert not operation_can_cancel({"kind": "query", "status": "running"})
     assert not operation_can_cancel({"kind": "experiment", "status": "queued"})
     confirm = operation_cancel_confirmation({"id": "op-9", "kind": "query", "status": "queued"})
