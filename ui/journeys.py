@@ -903,6 +903,183 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
         item["rerank_applied"] = bool(rerank) if rerank is not None else False
         item["flagged"] = flagged
         return item
+    if path == "/v1/eval/datasets":
+        return {
+            "enabled": True,
+            "runs_enabled": True,
+            "default_dataset": "benchmark",
+            "count": 2,
+            "datasets": [
+                {
+                    "id": "benchmark",
+                    "name": "Built-in benchmark",
+                    "kind": "retrieval",
+                    "domain": "support",
+                    "num_cases": 2,
+                    "num_docs": 3,
+                    "available": True,
+                    "error": None,
+                },
+                {
+                    "id": "missing",
+                    "name": "Missing dataset",
+                    "kind": None,
+                    "domain": None,
+                    "num_cases": 0,
+                    "num_docs": 0,
+                    "available": False,
+                    "error": "dataset file not found",
+                },
+            ],
+        }
+    if path == "/v1/eval/datasets/benchmark:run" and method == "POST":
+        return {
+            "job_id": "demo-dataset-run-0001",
+            "dataset_id": "benchmark",
+            "status": "queued",
+            "total_cases": 2,
+            "tenant": DEMO_TENANT,
+            "created_at": DEMO_EPOCH,
+            "retry_of": None,
+            "resume_of": None,
+        }
+    if path.startswith("/v1/eval/datasets/runs/"):
+        job_id = path.split("/v1/eval/datasets/runs/", 1)[1].split(":", 1)[0]
+        if path.endswith(":retry") or path.endswith(":resume"):
+            new_id = (
+                "demo-dataset-run-0002"
+                if path.endswith(":retry")
+                else "demo-dataset-run-0003"
+            )
+            return {
+                "job_id": new_id,
+                "dataset_id": "benchmark",
+                "status": "queued",
+                "total_cases": 2,
+                "tenant": DEMO_TENANT,
+                "created_at": DEMO_EPOCH,
+                "retry_of": job_id if path.endswith(":retry") else None,
+                "resume_of": job_id if path.endswith(":resume") else None,
+            }
+        if path.endswith(":cancel"):
+            return {
+                "job_id": job_id,
+                "dataset_id": "benchmark",
+                "status": "cancelled",
+                "stage": "cancelled",
+                "progress": {
+                    "stage": "cancelled",
+                    "percent": 50,
+                    "message": "Cancelled between cases",
+                },
+                "total_cases": 2,
+                "completed_cases": 1,
+                "failed_cases": 0,
+                "aggregates": {
+                    "num_cases": 1,
+                    "completed_cases": 1,
+                    "failed_cases": 0,
+                    "metrics": {"context_precision": 0.81},
+                    "total_cost_usd": 0.00021,
+                    "total_latency_ms": 421.0,
+                },
+                "case_results": [],
+                "events": [],
+                "tenant": DEMO_TENANT,
+                "created_at": DEMO_EPOCH,
+                "cancel_requested": True,
+            }
+        completed = job_id in ("demo-dataset-run-0002", "demo-dataset-run-0003")
+        case_results = [
+            {
+                "case_index": 0,
+                "status": "completed",
+                "metrics": {
+                    "context_precision": 0.81,
+                    "answer_relevance": 0.88,
+                    "faithfulness": 0.84,
+                },
+                "num_retrieved_docs": 3,
+                "cost_usd": 0.00021,
+                "latency_ms": 421.0,
+                "failure_type": None,
+                "error": None,
+            }
+        ]
+        if not completed:
+            case_results.append(
+                {
+                    "case_index": 1,
+                    "status": "failed",
+                    "metrics": {},
+                    "num_retrieved_docs": 0,
+                    "cost_usd": 0.0,
+                    "latency_ms": 0.0,
+                    "failure_type": "retrieval_failure",
+                    "error": "Demo retrieval failure",
+                }
+            )
+        return {
+            "job_id": job_id,
+            "dataset_id": "benchmark",
+            "status": "completed" if completed else "failed",
+            "stage": "completed",
+            "progress": {
+                "stage": "completed",
+                "percent": 100,
+                "message": "Completed",
+            },
+            "total_cases": 2,
+            "completed_cases": 2 if completed else 1,
+            "failed_cases": 0 if completed else 1,
+            "aggregates": {
+                "num_cases": 2 if completed else 1,
+                "completed_cases": 2 if completed else 1,
+                "failed_cases": 0 if completed else 1,
+                "metrics": {
+                    "context_precision": 0.81,
+                    "answer_relevance": 0.88,
+                    "faithfulness": 0.84,
+                },
+                "total_cost_usd": 0.00042 if completed else 0.00021,
+                "total_latency_ms": 842.0 if completed else 421.0,
+            },
+            "case_results": case_results,
+            "events": [
+                {
+                    "timestamp": DEMO_EPOCH,
+                    "status": "running",
+                    "stage": "running_cases",
+                    "message": "Running dataset cases",
+                    "percent": 50,
+                },
+                {
+                    "timestamp": DEMO_EPOCH + 2,
+                    "status": "failed" if not completed else "completed",
+                    "stage": "completed",
+                    "message": "Completed",
+                    "percent": 100,
+                },
+            ],
+            "error": None if completed else "1 of 2 cases failed",
+            "failure_type": None if completed else "retrieval_failure",
+            "tenant": DEMO_TENANT,
+            "created_at": DEMO_EPOCH,
+            "started_at": DEMO_EPOCH,
+            "finished_at": DEMO_EPOCH + 2,
+            "updated_at": DEMO_EPOCH + 2,
+            "retry_of": (
+                "demo-dataset-run-0001"
+                if job_id == "demo-dataset-run-0002"
+                else None
+            ),
+            "resume_of": (
+                "demo-dataset-run-0001"
+                if job_id == "demo-dataset-run-0003"
+                else None
+            ),
+            "cancel_requested": False,
+        }
     if path == "/v1/evaluate":
         return {
             "evaluator": "semantic",

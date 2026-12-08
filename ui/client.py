@@ -7,6 +7,7 @@ enforces that, the same way ``docs/ux-and-api.md`` §3.2 requires it.
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
+from urllib.parse import quote
 
 import requests
 
@@ -277,6 +278,52 @@ class ApiClient:
         if top_k is not None:
             payload["top_k"] = top_k
         return self.post("/v1/evaluate", payload)
+
+    def eval_datasets(self) -> ApiResult:
+        """List configured evaluation datasets and whether runs are enabled (#318)."""
+        return self.get("/v1/eval/datasets")
+
+    def run_eval_dataset(
+        self,
+        dataset_id: str,
+        top_k: Optional[int] = None,
+        evaluator: Optional[str] = None,
+        max_cases: Optional[int] = None,
+        include_case_results: bool = True,
+    ) -> ApiResult:
+        """Submit a server-backed dataset evaluation run (#318)."""
+        payload: Dict[str, Any] = {"include_case_results": include_case_results}
+        if top_k is not None:
+            payload["top_k"] = top_k
+        if evaluator:
+            payload["evaluator"] = evaluator
+        if max_cases is not None:
+            payload["max_cases"] = max_cases
+        return self.post(
+            f"/v1/eval/datasets/{quote(str(dataset_id), safe='')}:run", payload
+        )
+
+    def eval_dataset_run(self, job_id: str) -> ApiResult:
+        """Poll one owner-scoped server dataset run."""
+        return self.get(f"/v1/eval/datasets/runs/{quote(str(job_id), safe='')}")
+
+    def cancel_eval_dataset_run(self, job_id: str) -> ApiResult:
+        """Request cancellation of a server dataset run between cases."""
+        return self.post(
+            f"/v1/eval/datasets/runs/{quote(str(job_id), safe='')}:cancel"
+        )
+
+    def retry_eval_dataset_run(self, job_id: str) -> ApiResult:
+        """Start a new server dataset run for a terminal run."""
+        return self.post(
+            f"/v1/eval/datasets/runs/{quote(str(job_id), safe='')}:retry"
+        )
+
+    def resume_eval_dataset_run(self, job_id: str) -> ApiResult:
+        """Resume a cancelled/failed server dataset run from completed cases."""
+        return self.post(
+            f"/v1/eval/datasets/runs/{quote(str(job_id), safe='')}:resume"
+        )
 
     def launch_experiment(self, **payload: Any) -> ApiResult:
         return self.post("/v1/experiments", payload)
