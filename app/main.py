@@ -613,9 +613,7 @@ def create_app(
             return "query"
         if path == "/v1/query:batch":
             return "batch"
-        if path == "/v1/evaluate":
-            return "evaluate"
-        if path.startswith("/v1/eval/datasets"):
+        if path == "/v1/evaluate" or path.startswith("/v1/eval/"):
             return "evaluate"
         if path == "/v1/experiments" or path.startswith("/v1/experiments/"):
             return "experiment"
