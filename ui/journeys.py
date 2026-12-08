@@ -699,6 +699,29 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             "guardrails": {"enabled": True, "profile": "standard"},
             "demo": True,
         }
+    if path == "/v1/operations:rebuild-and-run" and method == "POST":
+        return {
+            "id": "demo-rebuild-0001",
+            "request_id": "demo-rebuild-0001",
+            "kind": "rebuild_and_run",
+            "status": "running",
+            "stage": "component_build",
+            "created_at": DEMO_EPOCH,
+            "started_at": DEMO_EPOCH,
+            "updated_at": DEMO_EPOCH,
+            "progress": {
+                "stage": "component_build",
+                "percent": 60,
+                "message": "Building candidate pipeline",
+            },
+            "tenant": DEMO_TENANT,
+            "workspace": DEMO_WORKSPACE,
+            "app": "console",
+            "result": None,
+            "error": None,
+            "failure_type": None,
+            "failure_tags": [],
+        }
     if path == "/v1/operations/query" and method == "POST":
         op_id = "demo-operation-0002"
         result = copy.deepcopy(DEMO_RESULT)
@@ -794,6 +817,43 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             ],
             "count": 2,
             "request_id": op_id,
+        }
+    if path.startswith("/v1/operations/") and path.endswith("demo-rebuild-0001"):
+        op_id = "demo-rebuild-0001"
+        result = copy.deepcopy(DEMO_RESULT)
+        result["request_id"] = op_id
+        return {
+            "id": op_id,
+            "request_id": op_id,
+            "kind": "rebuild_and_run",
+            "status": "completed",
+            "stage": "completed",
+            "created_at": DEMO_EPOCH,
+            "started_at": DEMO_EPOCH,
+            "finished_at": DEMO_EPOCH + 3,
+            "updated_at": DEMO_EPOCH + 3,
+            "progress": {"stage": "completed", "percent": 100, "message": "Completed"},
+            "tenant": DEMO_TENANT,
+            "workspace": DEMO_WORKSPACE,
+            "app": "console",
+            "result": {
+                "config_revision": 7,
+                "components": {
+                    "llm": "demo-llm",
+                    "retriever": "faiss",
+                    "reranker": "demo-reranker",
+                },
+                "applied_overrides": {"similarity_metric": "cosine"},
+                "governance_overrides_applied": False,
+                "query": result,
+                "query_status": 200,
+                "error": None,
+                "failure_type": None,
+                "failure_tags": [],
+            },
+            "error": None,
+            "failure_type": None,
+            "failure_tags": [],
         }
     if path.startswith("/v1/operations/"):
         op_id = path.rsplit("/", 1)[-1]
