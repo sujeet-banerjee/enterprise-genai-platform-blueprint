@@ -14,7 +14,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from html import escape
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 from urllib.parse import parse_qsl, urlsplit
 
 import streamlit as st
@@ -247,6 +247,12 @@ from ui.eval_jobs import (
     job_export_json,
     job_history_rows,
     merge_job_rows,
+)
+from ui.eval_server import (
+    dataset_catalog_rows,
+    dataset_choices,
+    server_aggregate_rows,
+    server_run_snapshot,
 )
 from ui.evaluation import (
     CUSTOM_DATASET_TEMPLATE,
@@ -2724,6 +2730,381 @@ def _render_eval_jobs(api: ApiClient) -> None:
         _eval_jobs_panel_body(api)
 
 
+_SERVER_JOB_HISTORY_KEY = "server_eval_job_ids"
+_SERVER_JOB_CACHE_KEY = "server_eval_job_cache"
+_SERVER_JOB_LIMIT = 20
+
+
+def _server_job_ids() -> List[str]:
+    raw = st.session_state.get(_SERVER_JOB_HISTORY_KEY) or []
+    if not isinstance(raw, list):
+        return []
+    return list(dict.fromkeys(str(item) for item in raw if str(item)))[
+        :_SERVER_JOB_LIMIT
+    ]
+
+
+def _remember_server_job(job_id: str) -> None:
+    if not job_id:
+        return
+    ids = [item for item in _server_job_ids() if item != job_id]
+    st.session_state[_SERVER_JOB_HISTORY_KEY] = [job_id, *ids][:_SERVER_JOB_LIMIT]
+
+
+def _forget_server_job(job_id: str) -> None:
+    st.session_state[_SERVER_JOB_HISTORY_KEY] = [
+        item for item in _server_job_ids() if item != job_id
+    ]
+    cache = st.session_state.get(_SERVER_JOB_CACHE_KEY)
+    if isinstance(cache, dict):
+        cache.pop(job_id, None)
+
+
+def _server_job_cache() -> Dict[str, Dict[str, Any]]:
+    cache = st.session_state.get(_SERVER_JOB_CACHE_KEY)
+    if not isinstance(cache, dict):
+        cache = {}
+        st.session_state[_SERVER_JOB_CACHE_KEY] = cache
+    return cache
+
+
+def _server_snapshots(api: ApiClient) -> List[Dict[str, Any]]:
+    cache = _server_job_cache()
+    snapshots: List[Dict[str, Any]] = []
+    for job_id in _server_job_ids():
+        cached = cache.get(job_id)
+        if (
+            not isinstance(cached, Mapping)
+            or str(cached.get("status") or "") in ACTIVE_STATUSES
+        ):
+            result = api.eval_dataset_run(job_id)
+            if result.ok and isinstance(result.data, Mapping):
+                cached = dict(result.data)
+                cache[job_id] = cached
+        if isinstance(cached, Mapping):
+            snapshots.append(server_run_snapshot(cached))
+    return snapshots
+
+
+def _render_server_dataset_run_detail(
+    api: ApiClient, snapshot: Mapping[str, Any]
+) -> None:
+    snap = dict(snapshot)
+    job_id = str(snap.get("job_id") or "")
+    status = str(snap.get("status") or "queued")
+    st.markdown(job_status_markdown(snap), unsafe_allow_html=True)
+    progress = progress_model(
+        "eval_job",
+        done=snap.get("percent", 0),
+        total=100,
+        status=status,
+        detail=(
+            f"{snap.get('done', 0)} of {snap.get('total', 0)} cases - "
+            f"{snap.get('stage') or '-'}"
+        ),
+    )
+    st.markdown(progress_markdown(progress), unsafe_allow_html=True)
+    st.progress(
+        min(1.0, float(snap.get("progress") or 0.0)),
+        text=(
+            f"{snap.get('done', 0)} of {snap.get('total', 0)} cases "
+            f"evaluated ({status})"
+        ),
+    )
+    st.caption(
+        f"job_id: `{job_id}` | dataset `{snap.get('dataset_id') or '-'}` | "
+        f"stage {snap.get('stage') or '-'} | tenant {snap.get('tenant') or '-'} | "
+        f"created {format_operation_time(snap.get('created_at'))} | "
+        f"finished {format_operation_time(snap.get('finished_at'))}"
+        + (f" | retry of `{snap['retry_of']}`" if snap.get("retry_of") else "")
+        + (f" | resumes `{snap['resume_of']}`" if snap.get("resume_of") else "")
+    )
+    if snap.get("message"):
+        st.caption(str(snap["message"]))
+    if snap.get("error"):
+        st.error(f"Run error: {snap['error']}")
+
+    actions = st.columns(3)
+    if snap.get("can_cancel"):
+        cancel_action = action_model(
+            "Cancel run",
+            "destructive",
+            help="Stops between cases; completed case results are kept.",
+        )
+        _render_trust_banner("destructive", cancel_action["help"])
+        _render_action_hint(cancel_action)
+        if actions[0].button(
+            cancel_action["label"],
+            key=f"server_eval_cancel::{job_id}",
+            **button_kwargs(cancel_action),
+        ):
+            outcome = api.cancel_eval_dataset_run(job_id)
+            if not outcome.ok:
+                _failure_taxonomy(outcome)
+            else:
+                _server_job_cache().pop(job_id, None)
+                _rerun_job_panel()
+    if snap.get("can_retry"):
+        if actions[1].button(
+            "Retry run",
+            key=f"server_eval_retry::{job_id}",
+            help="Start a new server run for this terminal dataset run.",
+        ):
+            outcome = api.retry_eval_dataset_run(job_id)
+            if not outcome.ok:
+                _failure_taxonomy(outcome)
+            else:
+                new_id = str(
+                    (outcome.data or {}).get("job_id")
+                    or (outcome.data or {}).get("id")
+                    or ""
+                )
+                _remember_server_job(new_id)
+                st.session_state.server_eval_focus = new_id
+                _rerun_job_panel()
+    if snap.get("can_resume"):
+        if actions[2].button(
+            "Resume run",
+            key=f"server_eval_resume::{job_id}",
+            help="Resume from the completed cases of this cancelled/failed run.",
+        ):
+            outcome = api.resume_eval_dataset_run(job_id)
+            if not outcome.ok:
+                _failure_taxonomy(outcome)
+            else:
+                new_id = str(
+                    (outcome.data or {}).get("job_id")
+                    or (outcome.data or {}).get("id")
+                    or ""
+                )
+                _remember_server_job(new_id)
+                st.session_state.server_eval_focus = new_id
+                _rerun_job_panel()
+
+    if snap.get("events"):
+        with st.expander("Lifecycle events (redacted)", expanded=False):
+            st.markdown(
+                operation_timeline_markdown(snap["events"]),
+                unsafe_allow_html=True,
+            )
+
+    aggregate_rows = server_aggregate_rows(snap)
+    if aggregate_rows:
+        st.markdown("**Server aggregates**")
+        st.markdown(
+            responsive_table_markdown(
+                aggregate_rows, class_name="server-eval-aggregates"
+            ),
+            unsafe_allow_html=True,
+        )
+
+    rows = list(snap.get("rows") or [])
+    if not rows:
+        st.info("No case results yet; the panel refreshes while the run is active.")
+    else:
+        st.markdown("**Case results (metadata and metrics only)**")
+        st.markdown(
+            responsive_table_markdown(rows, class_name="server-eval-cases"),
+            unsafe_allow_html=True,
+        )
+        failed_rows = [row for row in rows if row.get("status") == "error"]
+        if failed_rows:
+            with st.expander(f"Failed cases ({len(failed_rows)})", expanded=False):
+                st.markdown(
+                    responsive_table_markdown(
+                        [
+                            {
+                                "case": row.get("case"),
+                                "failure_type": row.get("failure_type") or "-",
+                                "error": row.get("error") or "-",
+                            }
+                            for row in failed_rows
+                        ],
+                        class_name="server-eval-failures",
+                    ),
+                    unsafe_allow_html=True,
+                )
+
+    if snap.get("can_retry") or snap.get("can_resume"):
+        remove_action = action_model("Remove from history", "destructive")
+        _render_action_hint(remove_action)
+        if st.button(
+            remove_action["label"],
+            key=f"server_eval_remove::{job_id}",
+            **button_kwargs(remove_action),
+        ):
+            _forget_server_job(job_id)
+            st.session_state.server_eval_focus = ""
+            _rerun_job_panel()
+
+    e1, e2 = st.columns(2)
+    e1.download_button(
+        "Download server run JSON",
+        data=job_export_json(snap),
+        file_name=job_export_filename(snap, "json"),
+        mime="application/json",
+        key=f"server_eval_export_json::{job_id}",
+    )
+    e2.download_button(
+        "Download case matrix CSV",
+        data=job_export_csv(snap),
+        file_name=job_export_filename(snap, "csv"),
+        mime="text/csv",
+        key=f"server_eval_export_csv::{job_id}",
+    )
+
+
+def _render_server_dataset_jobs(api: ApiClient) -> None:
+    snapshots = _server_snapshots(api)
+    if not snapshots:
+        st.info(
+            "No server dataset runs yet. Pick a configured dataset above and "
+            "start a server run."
+        )
+        return
+    with st.expander(
+        f"Server run history ({len(snapshots)}) - newest first", expanded=False
+    ):
+        st.markdown(
+            responsive_table_markdown(
+                job_history_rows(snapshots), class_name="server-eval-history"
+            ),
+            unsafe_allow_html=True,
+        )
+    job_ids = [str(snap.get("job_id") or "") for snap in snapshots]
+    labels = {
+        str(snap.get("job_id") or ""): (
+            f"{snap.get('label') or 'dataset'} - {snap.get('status')} "
+            f"({snap.get('done', 0)}/{snap.get('total', 0)})"
+        )
+        for snap in snapshots
+    }
+    current = str(st.session_state.get("server_eval_job_select") or "")
+    focus = st.session_state.pop("server_eval_focus", None)
+    if focus is not None:
+        current = str(focus or "")
+        st.session_state.server_eval_job_select = current
+    if current not in job_ids:
+        st.session_state.server_eval_job_select = job_ids[0]
+    focused = st.selectbox(
+        "View server run",
+        job_ids,
+        format_func=lambda job_id: labels.get(job_id, job_id),
+        key="server_eval_job_select",
+    )
+    snapshot = next(
+        (snap for snap in snapshots if str(snap.get("job_id")) == focused),
+        snapshots[0],
+    )
+    _render_server_dataset_run_detail(api, snapshot)
+
+
+def _render_server_dataset_panel(api: ApiClient, evaluator_options: List[str]) -> None:
+    catalog = api.eval_datasets()
+    if not catalog.ok:
+        _failure_taxonomy(catalog)
+        st.info(
+            "Server dataset runs are unavailable; console-local jobs remain "
+            "available below as an explicit fallback."
+        )
+        return
+    data = catalog.data or {}
+    choices = dataset_choices(data)
+    if choices:
+        st.markdown("**Server datasets**")
+        st.markdown(
+            responsive_table_markdown(
+                dataset_catalog_rows(data), class_name="server-eval-catalog"
+            ),
+            unsafe_allow_html=True,
+        )
+    else:
+        st.info("No server datasets are configured.")
+    if not data.get("enabled"):
+        st.caption("Server dataset evaluation is disabled in this deployment.")
+    if not data.get("runs_enabled"):
+        st.warning(
+            "Server dataset runs are disabled; console-local jobs remain "
+            "available below."
+        )
+    available = [choice for choice in choices if choice.get("available")]
+    if data.get("enabled") and data.get("runs_enabled") and available:
+        ids = [str(choice["id"]) for choice in available]
+        labels = {str(choice["id"]): str(choice["label"]) for choice in available}
+        default_id = next(
+            (str(choice["id"]) for choice in available if choice.get("default")),
+            ids[0],
+        )
+        if st.session_state.get("server_dataset_choice") not in ids:
+            st.session_state.server_dataset_choice = default_id
+        selected_id = st.selectbox(
+            "Server dataset",
+            ids,
+            format_func=lambda dataset_id: labels.get(dataset_id, dataset_id),
+            key="server_dataset_choice",
+        )
+        selected = next(
+            (choice for choice in available if str(choice["id"]) == selected_id),
+            available[0],
+        )
+        _ensure_choice("server_dataset_evaluator", evaluator_options)
+        col1, col2, col3 = st.columns(3)
+        top_k = col1.slider(
+            "Top k per case", 1, 10, 3, key="server_dataset_top_k"
+        )
+        evaluator = col2.selectbox(
+            "Server evaluator", evaluator_options, key="server_dataset_evaluator"
+        )
+        max_available = max(
+            1, min(200, int(selected.get("num_cases") or 200))
+        )
+        max_cases = col3.number_input(
+            "Max cases",
+            min_value=1,
+            max_value=max_available,
+            value=max_available,
+            key=f"server_dataset_max_cases::{selected_id}",
+        )
+        if st.button(
+            "Start server run", key="server_dataset_start", type="primary"
+        ):
+            outcome = api.run_eval_dataset(
+                selected_id,
+                top_k=int(top_k),
+                evaluator=None if evaluator == "(active)" else evaluator,
+                max_cases=int(max_cases),
+            )
+            if not outcome.ok:
+                _failure_taxonomy(outcome)
+            else:
+                new_id = str(
+                    (outcome.data or {}).get("job_id")
+                    or (outcome.data or {}).get("id")
+                    or ""
+                )
+                _remember_server_job(new_id)
+                st.session_state.server_eval_focus = new_id
+                _rerun_job_panel()
+    _render_server_dataset_jobs(api)
+
+
+_SERVER_DATASET_FRAGMENT: Optional[Any] = None
+if hasattr(st, "fragment"):
+    _SERVER_DATASET_FRAGMENT = st.fragment(run_every=1.0)(
+        _render_server_dataset_panel
+    )
+
+
+def _render_server_dataset_section(
+    api: ApiClient, evaluator_options: List[str]
+) -> None:
+    """Render server-backed dataset runs; auto-refresh when supported."""
+    if _SERVER_DATASET_FRAGMENT is not None:
+        _SERVER_DATASET_FRAGMENT(api, evaluator_options)
+    else:
+        _render_server_dataset_panel(api, evaluator_options)
+
+
 def _editor_records(edited: Any) -> List[Dict[str, Any]]:
     """Normalize ``st.data_editor`` output (DataFrame or list of dicts) to rows."""
     if edited is None:
@@ -3029,12 +3410,22 @@ def screen_evaluation() -> None:
     st.divider()
     st.subheader("Dataset evaluation (background jobs)")
     st.caption(WIREFRAME_JOB_SECTION)
+    st.markdown("**Server-backed dataset runs**")
+    st.caption(
+        "Configured datasets run through `POST /v1/eval/datasets/{dataset_id}:run` "
+        "with owner-scoped progress, lifecycle events, aggregates and redacted "
+        "case metrics polled from the API."
+    )
+    _render_server_dataset_section(api, options)
+    st.divider()
+    st.markdown("**Console-local jobs (fallback)**")
     st.caption(
         "Each dataset case runs `POST /v1/query` and then `POST /v1/evaluate` in a "
-        "background job, so the console stays usable. Progress, per-case failure "
-        "isolation, cancellation (effective between cases), retry of failed cases, "
-        "resume of unfinished cases, partial results and export are supported. Jobs "
-        "survive a page refresh within this console process."
+        "console-local background job. Progress, per-case failure isolation, "
+        "cancellation (effective between cases), retry of failed cases, resume of "
+        "unfinished cases, partial results and export remain available when server "
+        "dataset runs are disabled or unavailable. Jobs survive a page refresh "
+        "within this console process."
     )
     source_options = ("Built-in benchmark", "Paste JSON", "Dataset Studio")
     _ensure_choice("evaluation_dataset_source", list(source_options))
