@@ -6,7 +6,7 @@ enforces that, the same way ``docs/ux-and-api.md`` §3.2 requires it.
 """
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 import requests
 
@@ -485,14 +485,71 @@ class ApiClient:
             params["end"] = end
         return self.get("/v1/audit/evidence", params=params or None)
 
-    def approvals(self, status: Optional[str] = None) -> ApiResult:
-        """List HITL approval requests, optionally filtered by status (#123)."""
-        params = {"status": status} if status and status != "all" else None
+    def approvals(
+        self,
+        status: Optional[str] = None,
+        *,
+        action: Optional[str] = None,
+        policy: Optional[str] = None,
+        requester: Optional[str] = None,
+        tenant: Optional[str] = None,
+        created_after: Optional[float] = None,
+        created_before: Optional[float] = None,
+        updated_after: Optional[float] = None,
+        updated_before: Optional[float] = None,
+        sort_by: str = "created_at",
+        order: str = "desc",
+        page: int = 1,
+        page_size: int = 50,
+    ) -> ApiResult:
+        """List the tenant-scoped HITL queue with server filters (#175, #314)."""
+        params: Dict[str, Any] = {
+            "sort_by": sort_by,
+            "order": order,
+            "page": page,
+            "page_size": page_size,
+        }
+        if status and status != "all":
+            params["status"] = status
+        for key, value in (
+            ("action", action),
+            ("policy", policy),
+            ("requester", requester),
+            ("tenant", tenant),
+            ("created_after", created_after),
+            ("created_before", created_before),
+            ("updated_after", updated_after),
+            ("updated_before", updated_before),
+        ):
+            if value is not None and value != "":
+                params[key] = value
         return self.get("/v1/approvals", params=params)
 
     def approval(self, request_id: str) -> ApiResult:
         """Fetch one HITL approval request by id (#123)."""
         return self.get(f"/v1/approvals/{request_id}")
+
+    def approval_history(self, request_id: str) -> ApiResult:
+        """Fetch redacted decision history for one approval (#314)."""
+        return self.get(f"/v1/approvals/{request_id}/history")
+
+    def bulk_decide_approvals(
+        self,
+        request_ids: Sequence[str],
+        decision: str,
+        decided_by: Optional[str] = None,
+        reason: Optional[str] = None,
+    ) -> ApiResult:
+        """Submit a non-atomic bulk decision for up to the server limit (#314)."""
+        payload: Dict[str, Any] = {
+            "request_ids": list(dict.fromkeys(request_ids)),
+            "decision": decision,
+        }
+        if decided_by:
+            payload["decided_by"] = decided_by
+        if reason:
+            payload["reason"] = reason
+        return self.post("/v1/approvals:bulk-decision", payload)
 
     def decide_approval(
         self,
