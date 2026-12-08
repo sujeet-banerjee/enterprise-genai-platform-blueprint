@@ -1090,9 +1090,45 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             ],
             "demo": True,
         }
+    if path == "/v1/approvals:bulk-decision":
+        ids = [str(item) for item in (payload.get("request_ids") or [])]
+        results = [
+            {
+                "request_id": request_id,
+                "status": payload.get("decision") or "approved",
+                "applied": True,
+            }
+            for request_id in ids
+        ]
+        return {
+            "decision": payload.get("decision") or "approved",
+            "total": len(results),
+            "applied": len(results),
+            "skipped": 0,
+            "failed": 0,
+            "results": results,
+            "request_id": DEMO_REQUEST_ID,
+            "demo": True,
+        }
     if path.startswith("/v1/approvals"):
         if path.endswith("/decision"):
             return {"request_id": path.split("/")[-2], "decision": "approved", "demo": True}
+        if path.endswith("/history"):
+            request_id = path.split("/")[-2]
+            return {
+                "request_id": request_id,
+                "count": 1,
+                "decisions": [
+                    {
+                        "request_id": request_id,
+                        "decision": "approved",
+                        "decided_by": "demo-reviewer",
+                        "note": "Demo decision.",
+                        "decided_at": DEMO_EPOCH + 60,
+                    }
+                ],
+                "demo": True,
+            }
         if path.count("/") > 3:
             return {
                 "request_id": path.rsplit("/", 1)[-1],
@@ -1106,6 +1142,23 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
                 "app": "console",
                 "context": {"demo": True},
                 "created_at": DEMO_EPOCH,
+                "sla": {
+                    "due_at": DEMO_EPOCH + 86400,
+                    "breached": False,
+                    "remaining_seconds": 86400,
+                },
+                "evidence": [
+                    {
+                        "kind": "trace_id",
+                        "ref": DEMO_REQUEST_ID,
+                        "label": "Demo trace",
+                    },
+                    {
+                        "kind": "audit_request",
+                        "ref": DEMO_REQUEST_ID,
+                        "label": "Demo audit",
+                    },
+                ],
                 "demo": True,
             }
         return {
@@ -1130,6 +1183,23 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
                     "app": "console",
                     "context": {"demo": True},
                     "created_at": DEMO_EPOCH,
+                    "sla": {
+                        "due_at": DEMO_EPOCH + 86400,
+                        "breached": False,
+                        "remaining_seconds": 86400,
+                    },
+                    "evidence": [
+                        {
+                            "kind": "trace_id",
+                            "ref": DEMO_REQUEST_ID,
+                            "label": "Demo trace",
+                        },
+                        {
+                            "kind": "audit_request",
+                            "ref": DEMO_REQUEST_ID,
+                            "label": "Demo audit",
+                        },
+                    ],
                     "demo": True,
                 }
             ],

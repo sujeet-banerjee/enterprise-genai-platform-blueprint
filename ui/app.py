@@ -132,7 +132,10 @@ from ui.approvals import (
     STATUS_OPTIONS,
     approval_filter_options,
     approval_rows,
+    approval_server_params,
     bulk_confirmation_text,
+    bulk_decision_payload,
+    bulk_result_from_server,
     bulk_result_row,
     bulk_summary,
     can_decide,
@@ -149,6 +152,7 @@ from ui.approvals import (
     pending_ids,
     redact_approval,
     select_pending_records,
+    server_pagination,
     sla_summary,
     sort_approval_records,
     summary_counts,
@@ -3546,7 +3550,7 @@ def screen_approvals() -> None:
 
     approvals_progress = _render_progress("approvals")
     with st.spinner(approvals_progress["label"]):
-        result = api.approvals()
+        result = api.approvals(page_size=100)
     if not require_ok(result):
         _failure_taxonomy(result)
         return
@@ -3567,7 +3571,7 @@ def screen_approvals() -> None:
         return current
 
     filter_choice("approval_action", [ANY_VALUE] + options["actions"])
-    filter_choice("approval_policy", [ANY_VALUE] + options["policies"])
+    filter_choice("approval_policy", [ANY_VALUE] + options["policy_ids"])
     filter_choice("approval_requester", [ANY_VALUE] + options["requesters"])
     filter_choice("approval_tenant", [ANY_VALUE] + options["tenants"])
 
@@ -3586,6 +3590,11 @@ def screen_approvals() -> None:
     if page_size not in PAGE_SIZE_OPTIONS:
         page_size = DEFAULT_PAGE_SIZE
         st.session_state.approval_page_size = page_size
+    try:
+        page = max(1, int(st.session_state.get("approval_page") or 1))
+    except (TypeError, ValueError):
+        page = 1
+    st.session_state.approval_page = page
 
     def hours_value(key: str, default: float) -> float:
         try:
@@ -3624,7 +3633,9 @@ def screen_approvals() -> None:
         f1, f2, f3 = st.columns(3)
         status = f1.selectbox("Status", STATUS_OPTIONS, key="approval_status")
         f2.selectbox("Action", [ANY_VALUE] + options["actions"], key="approval_action")
-        f3.selectbox("Policy", [ANY_VALUE] + options["policies"], key="approval_policy")
+        f3.selectbox(
+            "Policy", [ANY_VALUE] + options["policy_ids"], key="approval_policy"
+        )
         f4, f5, f6 = st.columns(3)
         f4.selectbox(
             "Requester", [ANY_VALUE] + options["requesters"], key="approval_requester"
@@ -3651,8 +3662,8 @@ def screen_approvals() -> None:
             key="approval_critical_hours",
         )
         st.caption(
-            "Filters are display-only. Tenant and requester values come from optional "
-            "context metadata and are not an authorization boundary."
+            "Filters, sorting and pagination are applied by the server. The backend "
+            "enforces tenant scoping; context tenant values are not an authorization boundary."
         )
         st.button(
             "Clear filters",
@@ -3660,21 +3671,50 @@ def screen_approvals() -> None:
             on_click=clear_approval_filters,
         )
 
-    filtered = filter_approval_records(
-        records,
+    server_params = approval_server_params(
         status=status,
         action=st.session_state.approval_action,
         policy=st.session_state.approval_policy,
         requester=st.session_state.approval_requester,
         tenant=st.session_state.approval_tenant,
         age=st.session_state.approval_age,
+        sort=st.session_state.approval_sort,
+        page=st.session_state.get("approval_page"),
+        page_size=st.session_state.approval_page_size,
+        now=now,
+    )
+    with st.spinner(approvals_progress["label"]):
+        page_result = api.approvals(**server_params)
+    if not require_ok(page_result):
+        _failure_taxonomy(page_result)
+        return
+    page_data = page_result.data
+    page_records = [
+        item for item in (page_data.get("requests") or []) if isinstance(item, dict)
+    ]
+    filtered = filter_approval_records(
+        page_records,
+        status="all",
+        action=ANY_VALUE,
+        policy=ANY_VALUE,
+        requester=ANY_VALUE,
+        tenant=ANY_VALUE,
+        age=AGE_FILTER_OPTIONS[0],
         search=st.session_state.approval_search,
         now=now,
     )
     filtered = sort_approval_records(filtered, st.session_state.approval_sort, now)
-    pagination = paginate_approval_records(
-        filtered, st.session_state.get("approval_page"), st.session_state.approval_page_size
-    )
+    if "total" in page_data:
+        pagination = server_pagination(page_data, items=filtered)
+    else:
+        pagination = paginate_approval_records(
+            filtered,
+            st.session_state.get("approval_page"),
+            st.session_state.approval_page_size,
+        )
+    if pagination["total"] and pagination["page"] > (pagination["pages"] or 1):
+        st.session_state.approval_page = pagination["pages"] or 1
+        st.rerun()
     st.session_state.approval_page = pagination["page"]
     sla_counts = sla_summary(records, now, warning_hours, critical_hours)
 
@@ -3740,8 +3780,8 @@ def screen_approvals() -> None:
     with st.expander("Bulk decisions", expanded=bool(bulk_results)):
         if page_ids:
             st.caption(
-                "Only pending requests on this page can be selected. Decisions are "
-                "submitted one at a time and are not atomic."
+                "Only pending requests on this page can be selected. The server applies "
+                "the batch non-atomically and reports per-request outcomes."
             )
             selected_bulk = st.multiselect(
                 "Select pending requests", page_ids, key="approval_bulk_ids"
@@ -3776,38 +3816,52 @@ def screen_approvals() -> None:
                 **button_kwargs(bulk_action),
             ):
                 try:
-                    payload = decision_payload(
-                        bulk_decision, bulk_reviewer, bulk_note
+                    payload = bulk_decision_payload(
+                        selected_bulk, bulk_decision, bulk_reviewer, bulk_note
                     )
                 except ValueError as exc:
                     st.error(str(exc))
                 else:
-                    submitted = []
-                    for request_id in selected_bulk:
-                        decided = api.decide_approval(
-                            request_id,
-                            payload["decision"],
-                            decided_by=payload.get("decided_by"),
-                            note=payload.get("note"),
-                        )
-                        submitted.append(
-                            bulk_result_row(
-                                request_id,
-                                payload["decision"],
-                                ok=decided.ok,
-                                status=decided.data.get("status") or "",
-                                failure_type=decided.failure_type or "",
-                                error=decided.error or "",
-                            )
-                        )
-                    summary = bulk_summary(submitted)
-                    st.session_state.approval_bulk_results = submitted
-                    st.session_state.approval_notice = (
-                        f"Bulk decision submitted: {summary['succeeded']} succeeded, "
-                        f"{summary['failed']} failed."
+                    bulk_result = api.bulk_decide_approvals(
+                        payload["request_ids"],
+                        payload["decision"],
+                        decided_by=payload.get("decided_by"),
+                        reason=payload.get("reason"),
                     )
-                    st.session_state.approval_page = 1
-                    st.rerun()
+                    if not require_ok(bulk_result):
+                        _failure_taxonomy(bulk_result)
+                    else:
+                        results = [
+                            item
+                            for item in (bulk_result.data.get("results") or [])
+                            if isinstance(item, dict)
+                        ]
+                        if results:
+                            submitted = [
+                                bulk_result_from_server(item, payload["decision"])
+                                for item in results
+                            ]
+                        else:
+                            submitted = [
+                                bulk_result_row(
+                                    request_id,
+                                    payload["decision"],
+                                    ok=False,
+                                    failure_type="missing_result",
+                                    error="Server returned no per-item result.",
+                                )
+                                for request_id in payload["request_ids"]
+                            ]
+                        summary = bulk_summary(submitted)
+                        st.session_state.approval_bulk_results = submitted
+                        st.session_state.approval_notice = (
+                            "Bulk decision submitted: "
+                            f"{bulk_result.data.get('applied', summary['succeeded'])} applied, "
+                            f"{bulk_result.data.get('skipped', 0)} skipped, "
+                            f"{bulk_result.data.get('failed', summary['failed'])} failed."
+                        )
+                        st.session_state.approval_page = 1
+                        st.rerun()
         else:
             st.caption("No pending requests on this page.")
 
@@ -3898,6 +3952,17 @@ def screen_approvals() -> None:
             _failure_taxonomy(detail)
         else:
             record = redact_approval(detail.data)
+            history_result = api.approval_history(selected)
+            if history_result.ok:
+                record["history"] = {
+                    "request_id": history_result.data.get("request_id") or selected,
+                    "count": history_result.data.get("count", 0),
+                    "decisions": [
+                        item
+                        for item in (history_result.data.get("decisions") or [])
+                        if isinstance(item, dict)
+                    ],
+                }
             detail_view = approval_detail_view(
                 record,
                 now=now,

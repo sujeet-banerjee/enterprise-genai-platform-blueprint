@@ -264,7 +264,13 @@ def evidence_chips_markdown(links: Any, max_chips: int = MAX_EVIDENCE_CHIPS) -> 
 def decision_history_markdown(record: Any, max_entries: int = MAX_DECISION_ROWS) -> str:
     source = _mapping(record)
     context = _mapping(source.get("context"))
-    decisions = source.get("decisions") or context.get("decisions") or []
+    history = _mapping(source.get("history"))
+    decisions = (
+        source.get("decisions")
+        or history.get("decisions")
+        or context.get("decisions")
+        or []
+    )
     if not isinstance(decisions, (list, tuple)):
         decisions = [decisions]
     entries: List[str] = []
