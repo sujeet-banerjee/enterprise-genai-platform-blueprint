@@ -92,11 +92,11 @@ def test_wireframe_results_caption_includes_retrieval_gt_and_leading_metrics() -
     assert "Retrieved - | GT used -" == evaluation_view.wireframe_results_caption({})
 
 
-def test_wireframe_job_empty_state_is_safe_and_links_backend_dependency() -> None:
+def test_wireframe_job_empty_state_is_safe_and_has_no_stale_backend_ref() -> None:
     html = evaluation_view.wireframe_job_empty_state_markdown()
     assert "genai-eval-empty" in html
-    assert "#318" in html
-    assert "server-backed runs" in html
+    assert "Pick a dataset above" in html
+    assert "#318" not in html
 
 
 def test_wireframe_comparison_rows_abbreviate_metrics_and_keep_best_flags() -> None:

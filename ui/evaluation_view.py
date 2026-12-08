@@ -61,8 +61,7 @@ WIREFRAME_CHART_SECTION = "Average metric chart"
 WIREFRAME_EXPERIMENT_SECTION = "Experiment status before raw JSON"
 WIREFRAME_RAW_LABEL = "Raw payload (redacted) expander - full JSON stays behind disclosure"
 WIREFRAME_JOB_EMPTY_STATE = (
-    "No evaluation jobs yet. Jobs run locally in this console until backend #318 "
-    "provides server-backed runs."
+    "No evaluation jobs yet. Pick a dataset above and start a background job."
 )
 WIREFRAME_MATRIX_EMPTY_STATE = "Run evaluations above to build a comparison matrix."
 WIREFRAME_METRIC_HEADERS = {
