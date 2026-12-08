@@ -265,6 +265,17 @@ class GuardrailHistoryConfig(_StrictModel):
     page_size_max: Optional[int] = Field(default=None, ge=1)
 
 
+class FeedbackConfig(_StrictModel):
+    enabled: Optional[bool] = None
+    categories: Optional[List[str]] = None
+    max_comment_chars: Optional[int] = Field(default=None, ge=1)
+    max_screen_chars: Optional[int] = Field(default=None, ge=1)
+    max_request_id_chars: Optional[int] = Field(default=None, ge=1)
+    max_items: Optional[int] = Field(default=None, ge=1)
+    default_page_size: Optional[int] = Field(default=None, ge=1)
+    page_size_max: Optional[int] = Field(default=None, ge=1)
+
+
 class ApiConfig(_StrictModel):
     require_api_key: Optional[bool] = None
     api_key: Optional[str] = None
@@ -281,6 +292,7 @@ class ApiConfig(_StrictModel):
     operations: Optional[OperationsConfig] = None
     metrics: Optional[MetricsViewConfig] = None
     guardrail_history: Optional[GuardrailHistoryConfig] = None
+    feedback: Optional[FeedbackConfig] = None
 
 
 # -- audit.yaml ----------------------------------------------------------

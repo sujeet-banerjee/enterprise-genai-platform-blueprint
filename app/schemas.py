@@ -985,3 +985,51 @@ class DatasetRunStatusResponse(BaseModel):
     resume_of: Optional[str] = None
     cancel_requested: bool = False
     request_id: Optional[str] = None
+
+
+class FeedbackSubmitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: str
+    rating: Optional[int] = Field(default=None, ge=1, le=5)
+    screen: Optional[str] = None
+    comment: Optional[str] = None
+    request_id: Optional[str] = None
+
+
+class FeedbackRecord(BaseModel):
+    id: str
+    category: str
+    rating: Optional[int] = None
+    screen: Optional[str] = None
+    comment: Optional[str] = None
+    request_id: Optional[str] = None
+    tenant: Optional[str] = None
+    owner: Optional[str] = None
+    created_at: Optional[str] = None
+
+
+class FeedbackSubmitResponse(BaseModel):
+    item: FeedbackRecord
+    request_id: Optional[str] = None
+
+
+class FeedbackListResponse(BaseModel):
+    items: List[FeedbackRecord] = []
+    total: int = 0
+    page: int = 1
+    page_size: int = 25
+    has_more: bool = False
+    request_id: Optional[str] = None
+
+
+class FeedbackSummaryResponse(BaseModel):
+    total: int = 0
+    ratings_count: int = 0
+    average_rating: Optional[float] = None
+    by_category: Dict[str, int] = {}
+    by_screen: Dict[str, int] = {}
+    latest_at: Optional[str] = None
+    tenant: Optional[str] = None
+    owner: Optional[str] = None
+    request_id: Optional[str] = None

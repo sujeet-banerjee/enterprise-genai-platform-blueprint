@@ -55,7 +55,7 @@ non-trivial consumer and living proof that the contract is sufficient.
 
 ## 4. Current state (shipped)
 
-- **HTTP surface** — 70 application routes (see §5) plus the generated `/docs`,
+- **HTTP surface** — 72 application routes (see §5) plus the generated `/docs`,
   `/redoc` and `/openapi.json`, all with typed response models where the payload is
   structured (`app/schemas.py`). Cross-cutting: `/v1` prefix, error
   envelope, `X-Request-ID` echo, optional config-driven API-key stub
@@ -204,6 +204,8 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 | 11f | `POST /v1/eval/datasets/runs/{job_id}:cancel` | Evaluation | request cancellation, applied between cases (#318) |
 | 11g | `POST /v1/eval/datasets/runs/{job_id}:retry` | Evaluation | 202; start a new job for a terminal run (#318) |
 | 11h | `POST /v1/eval/datasets/runs/{job_id}:resume` | Evaluation | 202; resume a cancelled run while preserving completed case rows (#318) |
+| 11i | `POST /v1/feedback`, `GET /v1/feedback` | Feedback | submit and list bounded, redacted console feedback (`category`, optional `rating` 1-5/`screen`/`comment`/`request_id`), scoped by tenant + owner; category/filter/page bounds from `api.feedback` (#319) |
+| 11j | `GET /v1/feedback/summary` | Feedback | aggregate counts, ratings average, by-category/by-screen totals and latest timestamp; redacted and tenant/owner scoped (#319) |
 | 12 | `POST /v1/experiments` | Evaluation | 202; single run or `compare_embedding_models` / `compare_chunking_strategies` |
 | 13 | `GET /v1/experiments/{exp_id}` | Evaluation | status/result from the bounded experiment store |
 | 14 | `POST /v1/pipeline:rebuild` | What-if | construct-then-swap overrides; gated by `api.allow_rebuild` |

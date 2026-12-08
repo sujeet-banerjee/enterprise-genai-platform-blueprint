@@ -22,6 +22,7 @@ DEFAULT_NAMESPACES: Dict[str, str] = {
     "organizations": "organization",
     "auth_providers": "authprovider",
     "superusers": "superuser",
+    "feedback": "feedback",
 }
 
 
