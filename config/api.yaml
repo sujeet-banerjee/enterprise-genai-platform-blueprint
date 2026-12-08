@@ -98,3 +98,24 @@ rate_limit:
   burst: 10
   scope: auto
   in_flight_max: 4
+
+# Console feedback capture (issue #319). Bounded, redacted records keyed by
+# tenant + owner; persisted through the typed repositories (#297) when enabled.
+# Comments are truncated to ``max_comment_chars`` after redaction; ``max_items``
+# bounds a single process's fallback store. ``categories`` are case-insensitive
+# and validated on submit.
+feedback:
+  enabled: true
+  categories:
+    - general
+    - bug
+    - feature
+    - content
+    - safety
+    - other
+  max_comment_chars: 2000
+  max_screen_chars: 120
+  max_request_id_chars: 200
+  max_items: 1000
+  default_page_size: 25
+  page_size_max: 100

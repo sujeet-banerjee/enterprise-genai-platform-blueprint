@@ -55,6 +55,8 @@ EXPECTED_PATHS = {
     "/v1/eval/alerts",
     "/v1/experiments",
     "/v1/experiments/{exp_id}",
+    "/v1/feedback",
+    "/v1/feedback/summary",
     "/v1/pipeline:rebuild",
     "/v1/governance/status",
     "/v1/traces/{request_id}",

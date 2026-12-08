@@ -22,6 +22,7 @@ from app.bootstrap import (
 )
 from app.dataset_api import EvalDatasetService, register_dataset_routes
 from app.evaluation_api import EvaluationService, register_evaluation_routes
+from app.feedback_api import register_feedback_routes
 from app.introspection import IntrospectionService
 from app.operations_api import operation_owner, register_operations_routes
 from app.ops_api import RunHistory, register_ops_routes
@@ -61,6 +62,7 @@ from core.services.auth_providers import (
     RepositoryScimDirectory,
 )
 from core.services.failure_classifier import FailureType
+from core.services.feedback import FeedbackService, FeedbackSettings
 from core.services.flagged_runs import FlaggedRunService
 from core.services.identity import (
     IdentityAuthError,
@@ -517,6 +519,11 @@ def create_app(
             redactor=application.state.history.redactor,
             superusers=access_config.get("superusers"),
             organizations=access_config.get("organizations"),
+        )
+        application.state.feedback = FeedbackService(
+            getattr(repositories, "feedback", None),
+            settings=FeedbackSettings.from_config(api_config.get("feedback")),
+            redactor=application.state.history.redactor,
         )
         repository_stores = list(
             getattr(getattr(application.state, "repositories", None), "stores", []) or []
@@ -1609,6 +1616,7 @@ def create_app(
 
     register_evaluation_routes(application, _error_envelope)
     register_dataset_routes(application, _error_envelope)
+    register_feedback_routes(application, _error_envelope)
     register_whatif_routes(application, _error_envelope)
 
     def _record_operation_completion(request: Request, final: dict) -> None:

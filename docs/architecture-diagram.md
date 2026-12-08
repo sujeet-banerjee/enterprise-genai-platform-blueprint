@@ -25,7 +25,7 @@ flowchart TB
 
         subgraph API [API layer - app/main.py]
             MW["HTTP middleware<br/>request id, identity/SCIM, tenancy,<br/>RBAC, attribution"]
-            ROUTES["70 HTTP routes<br/>query, batch, operations, evaluate,<br/>experiments, dataset jobs, rebuild, ops, admin,<br/>audit, approvals, auth providers, tenant API keys,<br/>roles, users, superusers, organizations, guardrail decisions"]
+            ROUTES["72 HTTP routes<br/>query, batch, operations, evaluate,<br/>experiments, dataset jobs, feedback, rebuild, ops,<br/>admin, audit, approvals, auth providers, tenant API keys,<br/>roles, users, superusers, organizations, guardrail decisions"]
             STATE["Lifespan state<br/>pipeline, config revision, history,<br/>audit, approvals, auth providers, stores"]
         end
 
