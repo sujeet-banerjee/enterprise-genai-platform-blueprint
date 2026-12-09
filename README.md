@@ -155,6 +155,9 @@ the lifespan startup hook (not at import). Endpoints:
 - `GET /v1/guardrails/decisions` - bounded, redacted per-decision history (filters, pagination, cache replays flagged)
 - `GET /v1/approvals`, `GET /v1/approvals/{request_id}`, `POST /v1/approvals/{request_id}/decision` - HITL approval queue (paginated + server-side filters/sort, tenant-scoped) with per-request SLA metadata and typed evidence references; `GET /v1/approvals/{request_id}/history` returns ordered redacted decisions; `POST /v1/approvals:bulk-decision` applies bounded bulk approve/reject with partial-failure results (off by default; requires the `approve` capability)
 - `POST /v1/evaluate` - run an evaluator on a query/response
+- `GET /v1/eval/datasets` - list configured evaluation datasets
+- `POST /v1/eval/datasets/{dataset_id}:run` / `GET /v1/eval/datasets/runs/{job_id}` / `POST ...:cancel|:retry|:resume` - bounded dataset evaluation jobs (progress, per-case isolation)
+- `POST /v1/feedback` / `GET /v1/feedback` / `GET /v1/feedback/summary` - submit/list/summarize redacted, tenant/owner-scoped console feedback (disabled by default)
 - `POST /v1/experiments` / `GET /v1/experiments/{exp_id}` - launch and poll experiments
 - `POST /v1/pipeline:rebuild` - runtime component swap via config overrides (gated by `api.allow_rebuild`)
 - `GET /v1/governance/status`, `GET /v1/traces/{request_id}`, `GET /v1/metrics`, `GET /v1/metrics/models`, `GET /v1/governance/export.csv` - governance & observability (time/app/user/model filters; redacted CSV; per-model series)

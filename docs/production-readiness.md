@@ -4,7 +4,8 @@
 > reference implementation stands against the operational expectations of an enterprise
 > production deployment. It does **not** claim the project is production-certified, and it
 > does **not** claim that the shipped Kubernetes manifests alone are sufficient for production.
-> Assessed **2026-11-14** against `main` @ `df88aa2`.
+> Assessed **2026-11-14** against `main` @ `df88aa2`; reconciled **2026-12-08** for the
+> admin/identity tranche (#299-#319) on the UI integration branch.
 
 Companion documents: [capability status](capability-status.md) answers *what exists*; the
 [security qualification package](security/README.md) records the threat model, abuse-case
@@ -68,8 +69,10 @@ on top of `BaseStore`; it is disabled by default and reported by `/ready`.
   cross-replica writers or multi-node filesystems.
 - The **approval queue is in-memory only** (`core/services/approval.py` keeps a plain dict);
   it is not backed by `BaseStore`, so pending approvals do not survive a restart.
-- Typed repositories are a foundation only: existing services are not yet rewired to use
-  them, and the shipped `enabled: false` / `mode: shared` settings preserve current behaviour.
+- Typed repositories are wired into admin/identity state, managed API keys, auth-provider
+  snapshots and feedback, but they are shared only when `persistence.repositories` points at a
+  shared backend; the shipped `enabled: false` settings preserve current single-process behaviour.
+  Approvals and the SCIM directory remain process-local.
 - The Postgres backend imports `psycopg2` lazily but **`psycopg2` is not declared** in
   `pyproject.toml` or any `requirements*.txt`; enabling it requires installing the driver
   out of band.
@@ -151,23 +154,30 @@ and service-account keys (`core/services/identity.py`); capability-based RBAC
 (`core/services/access_control.py`); a tenant resolver with per-tenant policy
 (`core/services/tenancy.py`); per-request attribution (`core/services/attribution.py`); and
 permission-aware retrieval with AND-semantics ACL filtering before reranking/prompting
-(`core/services/acl.py`); and a config-driven API token bucket plus in-flight cap with a
-standard `429 rate_limited` envelope (`core/services/rate_limit.py`, `app/main.py`).
+(`core/services/acl.py`); a third-party auth provider registry with OIDC presets and an
+SAML bridge (`core/services/auth_providers.py`); managed per-tenant API keys with digest-only
+storage (`core/services/api_keys.py`); organization/tenant-scoped admin RBAC and user
+mutations (`core/services/admin.py`); and a config-driven API token bucket plus in-flight cap
+with a standard `429 rate_limited` envelope (`core/services/rate_limit.py`, `app/main.py`).
 
 **Evidence.** `tests/test_identity.py`, `tests/test_rbac_access_control.py`,
 `tests/test_tenancy.py`, `tests/test_attribution.py`, `tests/test_acl_retrieval.py`,
-`tests/test_rate_limits.py`,
-`config/{identity,access_control,tenants,attribution,acl,api}.yaml`.
+`tests/test_auth_providers.py`, `tests/test_api_keys.py`, `tests/test_admin_rbac.py`,
+`tests/test_admin_mutations.py`, `tests/test_rate_limits.py`,
+`config/{identity,auth_providers,access_control,tenants,attribution,acl,api}.yaml`.
 
 **Gaps.**
-- **All five controls default to disabled** (`enabled: false`) to preserve legacy behaviour;
-  a production deployment must turn them on and verify the combination.
+- **Identity, auth providers, RBAC, tenancy, ACL, managed API keys and rate limits default to
+  disabled** (`enabled: false`) to preserve legacy behaviour; a production deployment must turn
+  them on and verify the combination.
 - Isolation is covered by unit and API tests but not by adversarial, concurrent, multi-tenant
   testing; there is no independent review of the isolation model.
 - Native SAML is not implemented (OIDC only); tenant isolation depends on correct header/JWT
   handling that is tested but not fuzz-tested.
 - `api.rate_limit` is process-local and off by default; a gateway/WAF is still needed for
   distributed quotas and global edge protection.
+- Managed admin/identity state is shared only through a shared typed-repository backend;
+  approvals and the SCIM directory are still process-local.
 
 **Impact.** The controls are real and tested individually, but their *combined* posture under
 hostile input and concurrency is **not independently validated**.
@@ -315,7 +325,7 @@ Ordered by operational risk. None of these are new issues; each links to work al
 5. **Before relying on DR** - execute and record a failover + restore drill and implement
    real cross-region replication. *(#71)*
 6. **Before hand-off to operations** - map every alert to a runbook, set retention/remote
-   write, and define on-call. *(#157/#158 console, #163/#164 HITL)*
+   write, and define on-call. *(#308 console final verification)*
 
 ## Tracked work (no new issues)
 
@@ -327,8 +337,8 @@ work already tracked:
 - **[#206](https://github.com/sujeet-banerjee/enterprise-genai-platform-blueprint/issues/206)** - durable multi-replica deployment profile.
 - **[#71](https://github.com/sujeet-banerjee/enterprise-genai-platform-blueprint/issues/71)** - multi-region / disaster recovery execution.
 - **[#43](https://github.com/sujeet-banerjee/enterprise-genai-platform-blueprint/issues/43)** - roadmap umbrella (semantic cache, streaming, real vector backends, behavioral metrics, prompt/model lifecycle, chargeback).
-- **[#157](https://github.com/sujeet-banerjee/enterprise-genai-platform-blueprint/issues/157)** / **[#158](https://github.com/sujeet-banerjee/enterprise-genai-platform-blueprint/issues/158)** - remaining UX tranche (bot-win).
-- **[#163](https://github.com/sujeet-banerjee/enterprise-genai-platform-blueprint/issues/163)** / **[#164](https://github.com/sujeet-banerjee/enterprise-genai-platform-blueprint/issues/164)** - HITL console on the approval contract.
+- **[#308](https://github.com/sujeet-banerjee/enterprise-genai-platform-blueprint/issues/308)** - wireframe/console visible verification and the final UI-to-`main` merge approval.
+- **[#193](https://github.com/sujeet-banerjee/enterprise-genai-platform-blueprint/issues/193)** / **[#232](https://github.com/sujeet-banerjee/enterprise-genai-platform-blueprint/issues/232)** - manual showcase materials (LinkedIn package; external demo capture links).
 
 ## What this assessment is not
 
@@ -336,7 +346,7 @@ work already tracked:
   workload.
 - It does **not** assert that the Kubernetes manifests alone constitute production readiness.
 - It does **not** introduce new implementation issues; every recommendation maps to existing
-  tracked work (**#204**, **#205**, **#206**, **#43**, **#71**, **#157/#158**, **#163/#164**).
+  tracked work (**#204**, **#205**, **#206**, **#43**, **#71**, **#193**, **#232**, **#308**).
 
 ## Maintenance
 
