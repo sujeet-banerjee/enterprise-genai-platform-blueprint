@@ -1,14 +1,12 @@
 # UX & API Architecture — Fronting UI Plan
 
-> **Status: DELIVERED (reconciled 2026-11-15).** The API surface, Streamlit console and
+> **Status: DELIVERED (reconciled 2026-12-08).** The API surface, Streamlit console and
 > UX polish workstream M (#130-#136, #145) described here have shipped; §7 is a delivery
-> record rather than a proposal. The next UX tranche (#151-#158) is partly delivered
-> (#151 workspace/deep links, #152 background evaluation jobs, #153 Dataset Studio,
-> #163 HITL Approvals console, #164 queue operations/SLA/safe export, #155 command
-> palette/WCAG 2.2 AA, #156 responsive layout/density/themes, #157 role journeys/demo mode);
-> the remaining item (#158 collaboration/feedback) and the
-> forward-looking roadmap (multi-region/DR operations,
-> eval expansion, golden paths, product UI) live in
+> record rather than a proposal. The UX tranche (#151-#158, #163/#164), admin console
+> (#304) and wireframe implementations (#324-#340) are implemented on the
+> `ui/wireframes-240-256` integration branch; visible verification and the maintainer
+> final-merge approval remain tracked in #308. The forward-looking roadmap
+> (multi-region/DR operations, eval expansion, golden paths, product UI) lives in
 > [enterprise-roadmap.md](enterprise-roadmap.md). Approval pagination/filter/tenant-scoped
 > queue APIs (#175/#314) are delivered and consumed by the console (#376).
 
@@ -149,7 +147,7 @@ non-trivial consumer and living proof that the contract is sufficient.
 - **Implementations behind the contract** — registries/factories for models,
   embedders, retrievers (vector, FAISS, hybrid, knowledge-graph), rerankers,
   evaluators, chunkers, query expanders and guardrails, all selected by config.
-- **Console** — 12 screens (§6) in a role-aware grouped navigation, a dependency-free
+- **Console** — 13 screens (§6) in a role-aware grouped navigation, a dependency-free
   17-step tour, a capability-filtered Get started checklist, role journeys with a safe
   local demo mode (#157), a persistent URL-backed workspace with saved views/runs and
   redacted export/import (#151), and a client that wraps every documented endpoint

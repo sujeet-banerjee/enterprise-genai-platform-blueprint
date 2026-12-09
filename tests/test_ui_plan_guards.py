@@ -19,6 +19,13 @@ CLIENT_PATH = UI_DIR / "client.py"
 APP_PATH = UI_DIR / "app.py"
 SCHEMA_PATH = REPO_BASE / "app" / "schemas.py"
 CONTRACT_TEST_PATH = REPO_BASE / "tests" / "test_api_contract.py"
+MAIN_PATH = REPO_BASE / "app" / "main.py"
+CAPABILITY_PATH = REPO_BASE / "docs" / "capability-status.md"
+PRODUCTION_PATH = REPO_BASE / "docs" / "production-readiness.md"
+UX_DOC_PATH = REPO_BASE / "docs" / "ux-and-api.md"
+SECURITY_DIR = REPO_BASE / "docs" / "security"
+MULTI_REPLICA_PATH = REPO_BASE / "core" / "evaluation" / "multi_replica.py"
+MULTI_REPLICA_JSON = REPO_BASE / "docs" / "benchmarks" / "multi-replica.json"
 TENANT_SCOPE_TEST_PATHS = (
     REPO_BASE / "tests" / "test_tenancy.py",
     REPO_BASE / "tests" / "test_tenant_header_binding.py",
@@ -66,6 +73,11 @@ REQUIRED_CLIENT_METHODS = {
     "effective_config",
     "query",
     "batch_query",
+    "submit_query_operation",
+    "operation",
+    "operations",
+    "operation_events",
+    "cancel_operation",
     "evaluate",
     "eval_datasets",
     "run_eval_dataset",
@@ -87,6 +99,28 @@ REQUIRED_CLIENT_METHODS = {
     "admin_list_tenants",
     "admin_update_tenant",
     "admin_list_users",
+    "admin_roles",
+    "admin_upsert_role",
+    "admin_delete_role",
+    "admin_auth_providers",
+    "admin_auth_provider",
+    "admin_create_auth_provider",
+    "admin_update_auth_provider",
+    "admin_delete_auth_provider",
+    "admin_test_auth_provider",
+    "admin_tenant_users",
+    "admin_create_tenant_user",
+    "admin_update_user",
+    "admin_delete_tenant_user",
+    "admin_assign_user_roles",
+    "admin_tenant_api_keys",
+    "admin_create_api_key",
+    "admin_rotate_api_key",
+    "admin_revoke_api_key",
+    "admin_superusers",
+    "admin_add_superuser",
+    "admin_remove_superuser",
+    "admin_organizations",
     "prometheus_metrics",
 }
 
@@ -98,13 +132,30 @@ REQUIRED_CLIENT_PATHS = {
     "/v1/access",
     "/v1/query",
     "/v1/query:batch",
+    "/v1/operations/query",
     "/v1/operations:rebuild-and-run",
+    "/v1/operations/{}",
+    "/v1/operations",
+    "/v1/operations/{}:events",
+    "/v1/operations/{}:cancel",
     "/v1/eval/datasets",
     "/v1/eval/datasets/{}:run",
     "/v1/eval/datasets/runs/{}",
     "/v1/eval/datasets/runs/{}:cancel",
     "/v1/eval/datasets/runs/{}:retry",
     "/v1/eval/datasets/runs/{}:resume",
+    "/v1/admin/tenants",
+    "/v1/admin/users",
+    "/v1/admin/roles",
+    "/v1/admin/auth-providers",
+    "/v1/admin/auth-providers/{}",
+    "/v1/admin/auth-providers/{}:test",
+    "/v1/admin/tenants/{}/users",
+    "/v1/admin/tenants/{}/users/{}/roles",
+    "/v1/admin/tenants/{}/api-keys",
+    "/v1/admin/tenants/{}/api-keys/{}:rotate",
+    "/v1/admin/superusers",
+    "/v1/admin/organizations",
     "/v1/audit",
     "/v1/approvals",
     "/v1/traces/{}",
@@ -133,6 +184,31 @@ REQUIRED_SCHEMAS = {
     "AccessResponse",
     "AdminTenantListResponse",
     "AdminUserListResponse",
+    "AdminUsersResponse",
+    "RolesResponse",
+    "RoleResponse",
+    "SuperusersResponse",
+    "OrganizationsResponse",
+    "AdminAuthProviderInfo",
+    "AdminAuthProvidersResponse",
+    "AuthProviderTestResponse",
+    "ApiKeyInfo",
+    "TenantApiKeysResponse",
+    "ApiKeyMutationResponse",
+    "OperationSubmitRequest",
+    "OperationSubmitResponse",
+    "OperationStatusResponse",
+    "OperationEventsResponse",
+    "OperationListResponse",
+    "EvalDatasetsResponse",
+    "DatasetRunStatusResponse",
+    "FeedbackListResponse",
+    "FeedbackSummaryResponse",
+    "GuardrailDecisionsResponse",
+    "ModelSeriesResponse",
+    "AttributionReportResponse",
+    "AuditEvidenceResponse",
+    "TraceResponse",
 }
 
 
@@ -336,3 +412,113 @@ def test_redaction_and_tenant_scope_contract_guards_are_present():
     assert '"/v1/traces/{request_id}"' in contract_text
     scope_text = "\n".join(path.read_text(encoding="utf-8") for path in TENANT_SCOPE_TEST_PATHS)
     assert "forbidden_tenant_scope" in scope_text
+
+
+def test_operations_and_admin_backend_routes_are_in_the_contract():
+    expected = _expected_paths()
+    for path in (
+        "/v1/operations/query",
+        "/v1/operations",
+        "/v1/operations/{op_id}",
+        "/v1/operations/{op_id}:cancel",
+        "/v1/operations/{op_id}:events",
+        "/v1/operations:rebuild-and-run",
+        "/v1/admin/auth-providers",
+        "/v1/admin/auth-providers/{provider_id}",
+        "/v1/admin/auth-providers/{provider_id}:test",
+        "/v1/admin/tenants/{tenant_id}/api-keys",
+        "/v1/admin/tenants/{tenant_id}/api-keys/{key_id}:rotate",
+        "/v1/admin/roles",
+        "/v1/admin/superusers",
+        "/v1/admin/organizations",
+        "/v1/admin/users",
+        "/v1/eval/datasets",
+        "/v1/feedback",
+        "/v1/feedback/summary",
+    ):
+        assert path in expected, f"API contract is missing backend route {path}"
+
+
+def test_admin_and_operations_routes_require_mapped_capabilities():
+    source = MAIN_PATH.read_text(encoding="utf-8")
+    for snippet in (
+        'if path == "/v1/operations:rebuild-and-run":\n            return "rebuild"',
+        'if path == "/v1/operations" or path.startswith("/v1/operations/"):\n            return "query"',
+        'if path.startswith("/v1/admin/auth-providers"):\n            return ("rebuild", "auth_provider_manage")',
+        'if path.startswith("/v1/admin/tenants/") and "/api-keys" in path:\n            return ("rebuild", "api_key_manage")',
+        'if path == "/v1/admin/roles":\n            return "role_read" if method in ("GET", "HEAD") else "role_write"',
+        'if path == "/v1/admin/superusers":\n            return "role_read" if method in ("GET", "HEAD") else "global_superuser"',
+        'if path == "/v1/admin/organizations":\n            return "identity_read"',
+    ):
+        assert snippet in source, f"app/main.py lost capability mapping: {snippet!r}"
+
+
+def test_multi_replica_qualification_keeps_admin_identity_state_unqualified():
+    from core.evaluation.multi_replica import (
+        SHARED_STATE_CATEGORIES,
+        UNSUPPORTED_STATE_CATEGORIES,
+    )
+
+    assert "admin_and_identity_repositories" in UNSUPPORTED_STATE_CATEGORIES
+    assert "admin_and_identity_repositories" not in SHARED_STATE_CATEGORIES
+    assert "approvals" in UNSUPPORTED_STATE_CATEGORIES
+    deployment = (REPO_BASE / "deployment" / "multi-replica" / "README.md").read_text(
+        encoding="utf-8"
+    )
+    assert "Admin roles, tenant users, superusers" in deployment
+    assert "Not covered" in deployment
+
+
+def test_capability_status_reflects_the_admin_identity_tranche():
+    text = CAPABILITY_PATH.read_text(encoding="utf-8")
+    assert "13 screens" in text, "capability matrix still claims the wrong console screen count"
+    assert "11 screens" not in text
+    assert "services are not yet rewired" not in text
+    for capability in (
+        "Third-party auth provider registry",
+        "Per-tenant API keys",
+        "Admin RBAC and user mutations",
+        "Feedback API",
+        "Evaluation capability map",
+    ):
+        assert capability in text, f"capability matrix omits {capability!r}"
+    # Closed UX/HITL work must not be presented as still-open tracked gaps.
+    for closed in ("#157", "#158", "#163", "#164"):
+        assert closed not in text, f"capability matrix still lists closed issue {closed}"
+    assert "#320" not in text, "capability matrix still lists completed #320 as a tracked gap"
+
+
+def test_production_readiness_no_longer_claims_typed_repositories_are_unwired():
+    text = PRODUCTION_PATH.read_text(encoding="utf-8")
+    assert "services are not yet rewired" not in text
+    assert "foundation only" not in text
+    for surface in ("auth provider", "API key", "admin"):
+        assert surface.lower() in text.lower(), f"production readiness omits {surface!r}"
+    for closed in ("#157", "#158", "#163", "#164"):
+        assert closed not in text, f"production readiness still cites closed issue {closed}"
+
+
+def test_security_docs_cover_auth_provider_api_key_and_admin_rbac():
+    threat = (SECURITY_DIR / "threat-model.md").read_text(encoding="utf-8")
+    plan = (SECURITY_DIR / "test-plan.md").read_text(encoding="utf-8")
+    for threat_id in ("T-AUTH-5", "T-AUTH-6", "T-RBAC-4"):
+        assert threat_id in threat, f"threat model omits {threat_id}"
+        assert threat_id in plan, f"test plan does not map {threat_id}"
+    for test_ref in (
+        "tests/test_auth_providers.py::test_literal_secret_in_admin_patch_is_rejected",
+        "tests/test_api_keys.py::test_create_stores_digest_but_never_the_raw_key",
+        "tests/test_admin_rbac.py::test_tenant_admin_cannot_escalate_to_superuser",
+    ):
+        assert test_ref in plan, f"security test plan omits {test_ref}"
+
+
+def test_ux_doc_matches_the_shipped_console_and_feedback_contract():
+    text = UX_DOC_PATH.read_text(encoding="utf-8")
+    assert "13 screens" in text
+    assert "12 screens" not in text
+    assert "until #319 feedback API lands" not in text
+    assert "/v1/feedback" in text
+    assert "/v1/feedback/summary" in text
+    readme = (REPO_BASE / "README.md").read_text(encoding="utf-8")
+    for line in ("/v1/feedback", "/v1/eval/datasets", "/v1/eval/datasets/{dataset_id}:run"):
+        assert line in readme, f"README endpoint list omits {line}"
