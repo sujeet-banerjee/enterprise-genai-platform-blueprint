@@ -33,4 +33,11 @@ class DemoApi(ApiClient):
                 [DEMO_TIMESTAMP, "config", "demo_seed", "success", DEMO_REQUEST_ID, DEMO_TENANT]
             )
             data = {"raw": header + "\n" + row + "\n"}
+        if path == "/v1/feedback" and method == "POST":
+            submitted = dict(payload or {})
+            submitted.setdefault("id", "demo-feedback")
+            submitted.setdefault("created_at", DEMO_TIMESTAMP)
+            submitted.setdefault("tenant", DEMO_TENANT)
+            submitted.setdefault("owner", "demo-user")
+            data = {"item": submitted, "request_id": DEMO_REQUEST_ID}
         return ApiResult(ok=True, status_code=200, data=data, request_id=None)

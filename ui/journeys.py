@@ -1459,6 +1459,48 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
         }
     if path.startswith("/v1/admin/tenants/"):
         return {"tenant": {"id": path.rsplit("/", 1)[-1]}, "proposal": True, "demo": True}
+    if path == "/v1/feedback/summary":
+        return {
+            "total": 1,
+            "ratings_count": 1,
+            "average_rating": 4.0,
+            "by_category": {"content": 1},
+            "by_screen": {"Feedback": 1},
+            "latest_at": DEMO_TIMESTAMP,
+            "tenant": DEMO_TENANT,
+            "owner": "demo-user",
+            "request_id": DEMO_REQUEST_ID,
+            "demo": True,
+        }
+    if path == "/v1/feedback":
+        if method == "POST":
+            submitted = dict(payload or {})
+            submitted.setdefault("id", "demo-feedback")
+            submitted.setdefault("created_at", DEMO_TIMESTAMP)
+            submitted.setdefault("tenant", DEMO_TENANT)
+            submitted.setdefault("owner", "demo-user")
+            return {"item": submitted, "request_id": DEMO_REQUEST_ID, "demo": True}
+        return {
+            "items": [
+                {
+                    "id": "demo-feedback",
+                    "category": "content",
+                    "rating": 4,
+                    "screen": "Feedback",
+                    "comment": "[incorrect] Demo feedback note.",
+                    "request_id": DEMO_REQUEST_ID,
+                    "tenant": DEMO_TENANT,
+                    "owner": "demo-user",
+                    "created_at": DEMO_TIMESTAMP,
+                }
+            ],
+            "total": 1,
+            "page": 1,
+            "page_size": 10,
+            "has_more": False,
+            "request_id": DEMO_REQUEST_ID,
+            "demo": True,
+        }
     if path == "/v1/admin/users":
         return {"users": [{"id": "demo-user", "role": "architect"}], "demo": True}
     if path == "/metrics":

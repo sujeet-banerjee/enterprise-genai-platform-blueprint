@@ -57,7 +57,7 @@ WIREFRAME_ACTIONS = (
     "Export feedback (JSON)   Export feedback (CSV)   Review selected run   Open trace"
 )
 WIREFRAME_SELECTED_ACTIONS = "Save changes   Promote to dataset   Remove flag"
-WIREFRAME_RAW_CAPTION = "annotations, filtered set, selected item, summary"
+WIREFRAME_RAW_CAPTION = "annotations, filtered set, selected item, summary, server"
 WIREFRAME_RAW_HINT = "secrets and note literals masked"
 WIREFRAME_FOOTNOTE = "Illustrative wireframe - not a screenshot"
 

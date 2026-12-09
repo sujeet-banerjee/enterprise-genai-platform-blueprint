@@ -558,6 +558,51 @@ class ApiClient:
             params["end"] = end
         return self.get("/v1/audit/evidence", params=params or None)
 
+    def submit_feedback(
+        self,
+        category: str,
+        rating: Optional[int] = None,
+        screen: Optional[str] = None,
+        comment: Optional[str] = None,
+        request_id: Optional[str] = None,
+    ) -> ApiResult:
+        """Submit bounded, redacted console feedback (#319)."""
+        payload: Dict[str, Any] = {"category": category}
+        if rating is not None:
+            payload["rating"] = rating
+        if screen:
+            payload["screen"] = screen
+        if comment:
+            payload["comment"] = comment
+        if request_id:
+            payload["request_id"] = request_id
+        return self.post("/v1/feedback", payload)
+
+    def list_feedback(
+        self,
+        *,
+        category: Optional[str] = None,
+        screen: Optional[str] = None,
+        request_id: Optional[str] = None,
+        page: int = 1,
+        page_size: Optional[int] = None,
+    ) -> ApiResult:
+        """List tenant/owner-scoped console feedback (#319)."""
+        params: Dict[str, Any] = {"page": page}
+        if category:
+            params["category"] = category
+        if screen:
+            params["screen"] = screen
+        if request_id:
+            params["request_id"] = request_id
+        if page_size is not None:
+            params["page_size"] = page_size
+        return self.get("/v1/feedback", params=params)
+
+    def feedback_summary(self) -> ApiResult:
+        """Fetch tenant/owner-scoped feedback summary (#319)."""
+        return self.get("/v1/feedback/summary")
+
     def approvals(
         self,
         status: Optional[str] = None,

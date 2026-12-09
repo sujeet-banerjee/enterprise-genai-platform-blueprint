@@ -2119,10 +2119,36 @@ def _compose_annotation(
     )
 
 
-def _store_annotation(annotation: Dict[str, Any]) -> None:
+_FEEDBACK_CATEGORY_BY_REASON = {
+    "unsafe": "safety",
+    "incorrect": "content",
+    "unsupported": "content",
+    "outdated": "content",
+    "off_topic": "other",
+    "other": "other",
+}
+
+
+def _store_annotation(annotation: Dict[str, Any], *, submit_api: bool = False) -> None:
     st.session_state.annotations = upsert_annotation(
         st.session_state.get("annotations") or [], annotation
     )
+    if not submit_api or not annotation.get("flag"):
+        return
+    reason = str(annotation.get("reason") or "other")
+    category = _FEEDBACK_CATEGORY_BY_REASON.get(reason, "other")
+    note = annotation.get("note") or ""
+    comment = f"[{reason}] {note}".strip() if note else f"[{reason}]"
+    result = client().submit_feedback(
+        category=category,
+        screen="Feedback",
+        comment=comment,
+        request_id=annotation.get("request_id") or "",
+    )
+    if not result.ok and not st.session_state.get("demo_mode"):
+        st.warning(
+            f"Saved locally; feedback API unavailable ({result.error or result.status_code})."
+        )
 
 
 def _promote_annotation(annotation: Dict[str, Any]) -> bool:
@@ -2193,7 +2219,8 @@ def _render_feedback_controls(
                     reason=reason,
                     note=note,
                     failure_type=failure_type,
-                )
+                ),
+                submit_api=True,
             )
             st.success("Flag saved to your feedback log.")
         if promote_col.button(
@@ -2208,7 +2235,7 @@ def _render_feedback_controls(
                 note=note,
                 failure_type=failure_type,
             )
-            _store_annotation(annotation)
+            _store_annotation(annotation, submit_api=True)
             if _promote_annotation(annotation):
                 st.session_state.feedback_notice = (
                     f"Promoted {rid} to dataset '{promoted_dataset_name()}'."
@@ -5474,6 +5501,40 @@ def screen_feedback() -> None:
         st.success(notice)
 
     annotations = list(st.session_state.get("annotations") or [])
+    api = client()
+    server_summary = api.feedback_summary()
+    server_list = api.list_feedback(page=1, page_size=10)
+    server_payload: Dict[str, Any] = {}
+    if server_summary.ok:
+        server_payload["summary"] = server_summary.data
+        summary = server_summary.data
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Server feedback", int(summary.get("total", 0) or 0))
+        c2.metric("Server ratings", int(summary.get("ratings_count", 0) or 0))
+        avg = summary.get("average_rating")
+        c3.metric("Avg rating", f"{avg:.2f}" if isinstance(avg, (int, float)) else "n/a")
+    elif not st.session_state.get("demo_mode"):
+        st.caption(f"Server feedback summary unavailable ({server_summary.error or server_summary.status_code}).")
+    if server_list.ok:
+        server_payload["recent"] = server_list.data
+        recent = server_list.data.get("items") or []
+        if recent:
+            with st.expander("Server feedback (redacted, recent)", expanded=False):
+                rows = [
+                    {
+                        "id": item.get("id"),
+                        "category": item.get("category"),
+                        "rating": item.get("rating"),
+                        "screen": item.get("screen"),
+                        "request_id": item.get("request_id"),
+                        "created_at": item.get("created_at"),
+                    }
+                    for item in recent
+                ]
+                st.dataframe(rows, use_container_width=True, hide_index=True)
+                st.caption("Server records come from /v1/feedback; notes are omitted from the table.")
+    elif not st.session_state.get("demo_mode"):
+        st.caption(f"Server feedback list unavailable ({server_list.error or server_list.status_code}).")
 
     f1, f2, f3 = st.columns(3)
     reason_options = [ANY_REASON, *FLAG_REASONS]
@@ -5506,6 +5567,10 @@ def screen_feedback() -> None:
             selected=selected,
         ),
     )
+    if server_payload:
+        view = dict(view)
+        view["raw"] = dict(view.get("raw") or {})
+        view["raw"]["server_feedback"] = server_payload
 
     st.markdown(view["privacy_markdown"])
     st.markdown(view["kpis_markdown"])
@@ -5606,7 +5671,7 @@ def screen_feedback() -> None:
 
             )
 
-            _store_annotation(annotation)
+            _store_annotation(annotation, submit_api=True)
 
             if promote and _promote_annotation(annotation):
 

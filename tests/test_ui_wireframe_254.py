@@ -52,7 +52,7 @@ def test_wireframe_constants_match_approved_mockup() -> None:
         "Save changes   Promote to dataset   Remove flag"
     )
     assert feedback_view.WIREFRAME_RAW_CAPTION == (
-        "annotations, filtered set, selected item, summary"
+        "annotations, filtered set, selected item, summary, server"
     )
     assert feedback_view.WIREFRAME_RAW_HINT == "secrets and note literals masked"
     assert feedback_view.WIREFRAME_FOOTNOTE == (
