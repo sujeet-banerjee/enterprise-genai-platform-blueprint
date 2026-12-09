@@ -5531,7 +5531,14 @@ def screen_feedback() -> None:
                     }
                     for item in recent
                 ]
-                st.dataframe(rows, use_container_width=True, hide_index=True)
+                st.markdown(
+                    responsive_table_markdown(
+                        rows,
+                        title_columns=["id", "request_id"],
+                        class_name="feedback-server-recent",
+                    ),
+                    unsafe_allow_html=True,
+                )
                 st.caption("Server records come from /v1/feedback; notes are omitted from the table.")
     elif not st.session_state.get("demo_mode"):
         st.caption(f"Server feedback list unavailable ({server_list.error or server_list.status_code}).")
