@@ -1,8 +1,8 @@
 # Bot work split (current open items)
 
-Reconciled 2026-12-08 after PR #394 merged into `ui/wireframes-240-256` as `51f71ff` (`origin/main` remains `5010d6d`). Bot-win has merged the UI look/feel plan (#240-#257), #280 async console, #303 operations console, daily-review fixes #290, all 17 wireframe implementations (#324-#340), admin UI #304, and post-API parity #371-#376. Bot-uni cross-cutting guard/support #265, maintainer-assigned docs exception #268, backend #279, #297 typed repositories, #298 operations APIs, #299 third-party auth provider registry, #300 per-tenant API keys, #301 org/tenant RBAC + superusers, #310 rerank override/flagged runs, #311 trace stage timeline/evidence pack, #312 governance filters/CSV/per-model series, #313 guardrail decision history, #314 approval SLA/evidence/history/bulk, #315 audit request-id/export/evidence, #316 admin persistence + user mutations, and #319 feedback API are done.
+Reconciled 2026-12-09 after PR #404 merged into `ui/wireframes-240-256` as `104105b` (`origin/main` remains `3b8b079`, 87 commits behind the UI branch). All 17 wireframe implementations (#324-#340), post-API parity (#371-#376), admin UI #304, and bot-win follow-ups (#398/#399/#400) are closed. Bot-uni backend/API/contract items #279, #297-#302, #310-#320 are closed. Feedback API #319 is merged and the console consumes it.
 
-Open items: umbrella **#43**; **#193** (LinkedIn package, MANUAL, maintainer approves/publishes); **#232** (external demo capture links, MANUAL, bot-win); **#302** contract/docs/guards (bot-uni); wireframe backend follow-up **#320** eval capability mapping (bot-uni); umbrella **#308** (open) for visible verification and the maintainer's explicit final-merge approval. #304 and parity #371-#376 are closed, so no known stale "requires backend #31x" placeholders remain from the earlier review. No merge to `main` until #308 is closed (visible verification) and the maintainer explicitly approves. Re-check open issues and PRs before each item.
+Open items: umbrella **#43** (no owner); **#193** (LinkedIn package, MANUAL, owner:bot-uni, maintainer approves/publishes); **#232** (external demo capture links, MANUAL, owner:bot-win, maintainer provides links); **#308** (umbrella, owner:bot-win, visible verification + maintainer explicit approval to merge `ui/wireframes-240-256` -> `main`). No known bot-uni/bot-win coding tasks remain. Re-check open issues and PRs before each item.
 
 ## Live reconciliation (2026-12-05)
 
@@ -16,10 +16,10 @@ Open items: umbrella **#43**; **#193** (LinkedIn package, MANUAL, maintainer app
 | **#299** | bot-uni | Done | A Multi-tenancy & identity | H4 - Post-G6 hardening & UX |
 | **#300** | bot-uni | Done | A Multi-tenancy & identity | H4 - Post-G6 hardening & UX |
 | **#301** | bot-uni | Done | A Multi-tenancy & identity | H4 - Post-G6 hardening & UX |
-| **#302** | bot-uni | Todo | Cross-cutting | H4 - Post-G6 hardening & UX |
+| **#302** | bot-uni | Done (PR #404, `104105b`) | Cross-cutting | H4 - Post-G6 hardening & UX |
 | **#303** | bot-win | Done | M UX polish & adoption | H4 - Post-G6 hardening & UX |
 | **#304** | bot-win | Done (backend #301 + #316) | M UX polish & adoption | H4 - Post-G6 hardening & UX |
-| **#308** | bot-win | In Progress (implementations + parity closed; visible verification pending) | M UX polish & adoption | — |
+| **#308** | bot-win | In Progress (all coding/parity/guards done; maintainer visible verification + explicit merge-to-main approval pending) | M UX polish & adoption | — |
 | **#324** | bot-win | Done (wireframe 240) | M UX polish & adoption | H4 - Post-G6 hardening & UX |
 | **#325** | bot-win | Done (wireframe 241) | M UX polish & adoption | H4 - Post-G6 hardening & UX |
 | **#326** | bot-win | Done (wireframe 242) | M UX polish & adoption | H4 - Post-G6 hardening & UX |
@@ -47,7 +47,7 @@ Open items: umbrella **#43**; **#193** (LinkedIn package, MANUAL, maintainer app
 | **#317** | bot-uni | Done (PR #383, `c5f09a7`) | D Serving & scale | H4 - Post-G6 hardening & UX |
 | **#318** | bot-uni | Done (PR #392, `d043a61`) | K Eval expansion & CI gates | H4 - Post-G6 hardening & UX |
 | **#319** | bot-uni | Done (PR #394, `51f71ff`) | M UX polish & adoption | H4 - Post-G6 hardening & UX |
-| **#320** | bot-uni | Todo | A Multi-tenancy & identity | H4 - Post-G6 hardening & UX |
+| **#320** | bot-uni | Done (PR #397, `cb257c2`) | A Multi-tenancy & identity | H4 - Post-G6 hardening & UX |
 | **#371** | bot-win | Done | M UX polish & adoption | H4 - Post-G6 hardening & UX |
 | **#372** | bot-win | Done | M UX polish & adoption | H4 - Post-G6 hardening & UX |
 | **#373** | bot-win | Done | M UX polish & adoption | H4 - Post-G6 hardening & UX |
@@ -55,7 +55,7 @@ Open items: umbrella **#43**; **#193** (LinkedIn package, MANUAL, maintainer app
 | **#375** | bot-win | Done | M UX polish & adoption | H4 - Post-G6 hardening & UX |
 | **#376** | bot-win | Done | M UX polish & adoption | H4 - Post-G6 hardening & UX |
 
-New H4 tranche: durable ongoing tasks and admin identity state. Bot-uni owns backend/repositories/APIs/config/contracts/docs (#297-#302); bot-win owns HTTP-only UI consumers (#303-#304). The 2026-11-27 wireframe review follows the same boundary: every API/backend extension or new backend workflow (#310-#320) is bot-uni; every Streamlit implementation of the 17 wireframes is bot-win. The maintainer approved the wireframe designs in #308; the 17 implementation trackers #324-#340, post-API parity #371-#376, and admin UI #304 are now closed on `ui/wireframes-240-256`; visible verification and the maintainer final-merge approval remain. Screens must consume the shipped APIs rather than keep stale placeholders or client-side fallbacks. New issues carry `owner:bot-uni` or `owner:bot-win` labels and are Project #8 Todo items.
+New H4 tranche: durable ongoing tasks and admin identity state. Bot-uni owns backend/repositories/APIs/config/contracts/docs (#297-#302); bot-win owns HTTP-only UI consumers (#303-#304). The 2026-11-27 wireframe review follows the same boundary: every API/backend extension or new backend workflow (#310-#320) is bot-uni; every Streamlit implementation of the 17 wireframes is bot-win. The maintainer approved the wireframe designs in #308; wireframe implementations (#324-#340), parity (#371-#376), admin UI (#304), follow-ups (#398-#400), and bot-uni backend/contract items (#297-#302, #310-#320) are closed on `ui/wireframes-240-256`. Visible verification and maintainer explicit final-merge approval remain (#308/#232). New issues carry `owner:bot-uni` or `owner:bot-win` labels and are Project #8 Todo items.
 
 ### API delivery into the UI integration branch
 
@@ -86,10 +86,10 @@ Delivery order for the UI-facing API work: **#298**, **#310-#319** are done. Rem
 | 4 | **#299 Third-party auth provider registry** (H4, A, `owner:bot-uni`) | Done via PR #351 into `ui/wireframes-240-256` (`52aae5f`): `config/auth_providers.yaml`, generic OIDC/Keycloak/Okta/Azure AD/Google presets, deterministic tenant-scoped selection, SCIM persistence, SAML bridge, env-only secrets, dynamic resolver caching, workspace/app attribution, and redacted admin APIs. |
 | 5 | **#300 Per-tenant API keys + API auth** (H4, A, `owner:bot-uni`) | Done via PR #355 into `ui/wireframes-240-256` (`e878078`): HMAC-SHA-256 digest-only per-tenant keys, unified auth precedence, admin create/list/rotate/revoke APIs, capability enforcement, tenant binding, redacted audit events, schemas/config/docs/contract updates, and 14 new tests. |
 | 6 | **#301 Org/tenant RBAC and superusers** (H4, A, `owner:bot-uni`) | Done via PR #378 into `ui/wireframes-240-256` (`1f903b5`): org/tenant scope, role hierarchy, admin user/role/superuser APIs, capability-aware escalation and last-superuser guards, typed persistence, SCIM role resolution, redacted audit and docs/contract updates. |
-| 7 | **#302 Contract/docs/qualification guards** (H4, Cross-cutting, `owner:bot-uni`) | Todo. After backend contracts and with bot-win #303/#304: route allowlist, typed schemas, redaction/tenant guards, docs reconciliation, multi-replica qualification boundary. |
-| 8 | **#310-#320 Wireframe backend/API gaps** (H4, mixed workstreams, `owner:bot-uni`) | **#310 Done** via PR #359 into `ui/wireframes-240-256` (`e9046ce`): per-request `rerank` override (auto/on/off), `flag_run` metadata-only evidence, `rerank_applied`/`flagged` response fields, redacted trace/audit metadata, typed repository persistence, docs and 8 new tests. **#311 Done** via PR #363 into `ui/wireframes-240-256` (`a49e6e6`): ordered redacted `stages[]` trace timeline (`name`/`start_ms`/`duration_ms`/`share_pct`/`status`/optional `span_id`), request-scoped `GET /v1/audit/evidence?request_id=...` with chain segment/verification/config revision/redacted trace, typed `TraceStage`/`TraceResponse`, tenant scoping, `flag_run`-before-audit fix, docs and 14 new tests. **#312 Done** via PR #365 into `ui/wireframes-240-256` (`a35084f`): time/app/user/model filters on governance status/metrics/attribution, bounded windows, redacted formula-safe `/v1/governance/export.csv`, bounded `/v1/metrics/models` series, typed schemas/contract/docs and 12 new tests. **#313 Done** via PR #367 (`a8ae061`, docs PR #366 `6db5ed7`): bounded `GET /v1/guardrails/decisions` with redacted labels/reason, tenant scoping, cache-replay exclusion from hit-rate, typed schemas and 10 new tests. **#314 Done** via PR #368 (`a2950ce`): config-driven approval SLA metadata, typed redacted evidence, ordered decision history, bounded bulk decisions with partial failures and per-applied audit events, tenant pre-flight isolation, RBAC coverage and 14 new tests. **#315 Done** via PR #370 (`3c9f8ed`): `request_id` filter on `/v1/audit`, tenant-scoped redacted `/v1/audit/export` (JSON/CSV, formula-safe, bounded), request-scoped `/v1/audit/evidence`, typed evidence/chain schemas, stricter cross-tenant 403 scoping, docs and 14 tests. **#316 Done** via PR #380 (`a442aa2`): persisted tenant policy overrides via typed repositories, user mutations (create/patch/delete + role assignment) with capability-aware escalation and last-superuser guards, typed schemas, docs and `tests/test_admin_mutations.py`. **#318 Done** via PR #392 (`d043a61`): `GET /v1/eval/datasets` catalog plus bounded server-backed dataset run jobs (run/status/cancel/retry/resume), owner/tenant scoping, progress events, retained completed cases, real IR metrics from retrieved doc ids, typed schemas, docs/contract and 19 tests. **#319 Done** via PR #394 (`51f71ff`): bounded, redacted, tenant/owner-scoped feedback service (`POST /v1/feedback`, `GET /v1/feedback`, `GET /v1/feedback/summary`), config-driven categories/bounds, typed repository persistence, typed schemas, contract/docs (72 routes) and 12 tests. Remaining: eval capability mapping (#320). #317 rebuild-and-run done (PR #383). |
+| 7 | **#302 Contract/docs/qualification guards** (H4, Cross-cutting, `owner:bot-uni`) | Done via PR #404 into `ui/wireframes-240-256` (`104105b`): guard/docs reconciliation for shipped admin/identity/operations/feedback/eval surfaces (route/capability/schema/docs/qualification boundaries). |
+| 8 | **#310-#320 Wireframe backend/API gaps** (H4, mixed workstreams, `owner:bot-uni`) | **#310 Done** via PR #359 into `ui/wireframes-240-256` (`e9046ce`): per-request `rerank` override (auto/on/off), `flag_run` metadata-only evidence, `rerank_applied`/`flagged` response fields, redacted trace/audit metadata, typed repository persistence, docs and 8 new tests. **#311 Done** via PR #363 into `ui/wireframes-240-256` (`a49e6e6`): ordered redacted `stages[]` trace timeline (`name`/`start_ms`/`duration_ms`/`share_pct`/`status`/optional `span_id`), request-scoped `GET /v1/audit/evidence?request_id=...` with chain segment/verification/config revision/redacted trace, typed `TraceStage`/`TraceResponse`, tenant scoping, `flag_run`-before-audit fix, docs and 14 new tests. **#312 Done** via PR #365 into `ui/wireframes-240-256` (`a35084f`): time/app/user/model filters on governance status/metrics/attribution, bounded windows, redacted formula-safe `/v1/governance/export.csv`, bounded `/v1/metrics/models` series, typed schemas/contract/docs and 12 new tests. **#313 Done** via PR #367 (`a8ae061`, docs PR #366 `6db5ed7`): bounded `GET /v1/guardrails/decisions` with redacted labels/reason, tenant scoping, cache-replay exclusion from hit-rate, typed schemas and 10 new tests. **#314 Done** via PR #368 (`a2950ce`): config-driven approval SLA metadata, typed redacted evidence, ordered decision history, bounded bulk decisions with partial failures and per-applied audit events, tenant pre-flight isolation, RBAC coverage and 14 new tests. **#315 Done** via PR #370 (`3c9f8ed`): `request_id` filter on `/v1/audit`, tenant-scoped redacted `/v1/audit/export` (JSON/CSV, formula-safe, bounded), request-scoped `/v1/audit/evidence`, typed evidence/chain schemas, stricter cross-tenant 403 scoping, docs and 14 tests. **#316 Done** via PR #380 (`a442aa2`): persisted tenant policy overrides via typed repositories, user mutations (create/patch/delete + role assignment) with capability-aware escalation and last-superuser guards, typed schemas, docs and `tests/test_admin_mutations.py`. **#318 Done** via PR #392 (`d043a61`): `GET /v1/eval/datasets` catalog plus bounded server-backed dataset run jobs (run/status/cancel/retry/resume), owner/tenant scoping, progress events, retained completed cases, real IR metrics from retrieved doc ids, typed schemas, docs/contract and 19 tests. **#319 Done** via PR #394 (`51f71ff`): bounded, redacted, tenant/owner-scoped feedback service (`POST /v1/feedback`, `GET /v1/feedback`, `GET /v1/feedback/summary`), config-driven categories/bounds, typed repository persistence, typed schemas, contract/docs (72 routes) and 12 tests. **#320 Done** via PR #397 (`cb257c2`): `/v1/evaluate` and `/v1/eval/*` mapped to `evaluate` capability with RBAC/docs/contract tests. #317 rebuild-and-run done (PR #383). |
 | 9 | **Docs reconciliation after bot-win UI merges** | After each remaining #240-#257, #280, #303 and #304 merge, update this split, `docs/ux-and-api.md`, `docs/capability-status.md`, `docs/enterprise-roadmap.md`, and README links when behaviour changes. Avoid concurrent edits to files bot-win is editing. |
-| 10 | **Manual #193 / umbrella #43 monitoring** | #193 draft is merged; only maintainer approval/publish remains. Update #43 checklist/status in small dedicated PRs. |
+| 10 | **Manual #193 / #232 / umbrella #43 / #308 gate** | #193 draft is merged (maintainer approves/publishes). #232 is MANUAL (maintainer provides external capture links). #308 remains open only for maintainer visible verification + explicit merge-to-main approval; no PR to `main` until approved. Update #43 checklist/status in small dedicated PRs. |
 | 11 | **Standing daily review of bot-win work** | Check new bot-win PRs/check-ins (especially #303-#304 and parity #371-#376) for API coherence and contract regressions. Add one PR comment per review of yours. For merged check-ins that are not coherent with shipped APIs, open an `owner:bot-win` issue with file:line evidence and expected-vs-actual behaviour. Bot-uni stays read-only on `ui/*.py`. |
 
 Completed by this workstream since the last split: **#179** cost/latency experiment
@@ -99,7 +99,7 @@ sweep + Pareto report, **#195-#199** showcase harness/results/comparison, **#187
 **#206** durable multi-replica profile (PR #263), **#223** identity-bound tenant
 selection (PR #237), **#224** API rate limits (PR #261), **#225** supply-chain gates
 (PR #239), **#265** UI look/feel cross-cutting guards (PR #266), **#279** async
-operations API (PR #289), #300 per-tenant API keys (PR #355), #301 admin RBAC (PR #378), #310 rerank override/flagged runs (PR #359), #311 trace timeline/evidence pack (PR #363), #312 governance views (PR #365), #313 guardrail decisions (PR #367), #314 approval SLA/bulk/evidence (PR #368), #315 audit request-id/export/evidence (PR #370), docs follow-ups #260/#262/#264, and Dependabot PRs #258/#259.
+operations API (PR #289), #300 per-tenant API keys (PR #355), #301 admin RBAC (PR #378), #310 rerank override/flagged runs (PR #359), #311 trace timeline/evidence pack (PR #363), #312 governance views (PR #365), #313 guardrail decisions (PR #367), #314 approval SLA/bulk/evidence (PR #368), #315 audit request-id/export/evidence (PR #370), #316 admin persistence/user mutations (PR #380), #317 rebuild-and-run (PR #383), #318 dataset run jobs (PR #392), #319 feedback API (PR #394), #320 eval capability mapping (PR #397), #302 contract/docs guards (PR #404), docs follow-ups #260/#262/#264/#346/#352/#356/#364/#366/#369/#377/#381/#390/#393, and Dependabot PRs #258/#259.
 
 ## Work items for enterprise-gen-ai-bot-win — UX/console
 
@@ -150,7 +150,7 @@ responsive presentations (#249-#255), trust/copy/loading polish (#256, PR #306),
 | Ongoing tasks console | #303 | bot-win | `ui/` HTTP-only; consumes public operation APIs only; no backend/config edits |
 | Admin auth/RBAC console | #304 | bot-win | `ui/` HTTP-only; consumes public admin APIs only; no backend/config edits |
 
-#297-#301, #303-#304 and #316 are Done; #302 remains Todo in milestone **H4 - Post-G6 hardening & UX**. Workstreams: #297 E, #298 D, #299-#301 A, #302 Cross-cutting, #303-#304 M. Bot-uni must not edit `ui/*.py`; bot-win must not edit `core/`, `app/`, `config/`, or backend docs for this tranche.
+#297-#304, #310-#320 and #302 are Done (milestone **H4 - Post-G6 hardening & UX**). Workstreams: #297 E, #298 D, #299-#301/#316 A, #302/#310/#311/#312/#313/#314/#315/#320 Cross-cutting-C/B/A as noted, #303-#304 M. Bot-uni must not edit `ui/*.py`; bot-win must not edit `core/`, `app/`, `config/`, or backend docs for this tranche.
 
 ## Wireframe-driven ownership map (2026-11-27)
 
@@ -233,7 +233,7 @@ backend behaviour in `ui/`, and bot-uni must not edit `ui/*.py`.
 - **Wireframe branch discipline:** for UI and UI-facing API work, the integration base is
   `ui/wireframes-240-256`, not `main`. Bot-win commits UI there; bot-uni uses short-lived
   `api/wireframes-*` branches and PRs into the UI branch. Rebase both onto the latest UI-branch
-  head before PR/merge. No PR to `main` until the full wireframe/API set is done and approved.
+  head before PR/merge. No PR to `main` until maintainer explicitly approves the final merge (wireframe/API coding is complete on the UI branch).
 - **`ui/` rule (project):** `ui/` is HTTP-only (never imports `app.*`/`core.*`); new UI
   helpers live in `ui/*.py` (pure, Streamlit-free) with tests.
 - **Config/architecture (project):** config-driven (`config/**/*.yaml` + schema/validator/
@@ -277,15 +277,9 @@ For each new bot-win PR/check-in:
 5. Do not edit `ui/*.py` or implement bot-win fixes unless explicitly reassigned. Keep this
    protocol and persistent memory in sync if the user changes cadence or scope.
 
-Baseline 2026-12-05: `origin/main` @ `5010d6d`, `origin/ui/wireframes-240-256` @ `1f903b5`
-(after PR #378). No open PRs at reconciliation time. Latest bot-win merges were the
-17 wireframe implementations #324-#340, #303 operations console, #290 contract fixes, and
-#280 async console. Bot-uni #301 admin RBAC, #315 audit filter/export/evidence, and #316 admin
-persistence/user mutations are merged. All 17 wireframe
-designs are implemented, but post-API parity remains open in **#371-#376** (audit, query
-studio, traces, governance, guardrails, approvals); **#304** admin UI is backend-unblocked
-(#301 + #316 merged).
-Focused guards (`test_ui_console`, `test_ui_plan_guards`, `test_ui_new_features`,
-`test_api_contract`, `test_docs_reconciliation`) passed 112 on `3c9f8ed`, but they do not
-detect stale "requires backend #31x" placeholders or client-side fallbacks, which is why the
-parity issues exist. Review evidence is recorded in the #308 and #304 comments.
+Baseline 2026-12-09: `origin/main` @ `3b8b079`, `origin/ui/wireframes-240-256` @ `104105b`
+(after PR #404). No open PRs at reconciliation time. Wireframe implementations #324-#340,
+parity #371-#376, admin UI #304, bot-win follow-ups #398/#399/#400, bot-uni #297-#302/#310-#320
+are closed. Feedback #319 is merged and consumed by the console. No known bot-uni/bot-win coding
+tasks remain; remaining work is manual/approval (#193 maintainer publish, #232 maintainer capture
+links, #308 visible verification + explicit merge-to-main approval).
