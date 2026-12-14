@@ -123,6 +123,7 @@ class ExperimentRunner:
 
         return {
             "query": query,
+            "response": pipeline_result.get("response", ""),
             "embedding_model": embedder.model_name,
             "embedding_dimension": embedder.dimension,
             "index_dimension": retriever.index_dimension,

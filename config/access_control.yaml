@@ -21,6 +21,17 @@ roles:
       - governance
       - audit
       - approve
+      - identity_read
+      - identity_write
+      - role_read
+      - role_write
+      - api_key_manage
+      - auth_provider_manage
+      - operations_read
+      - operations_cancel
+      - tenant_admin
+      - org_admin
+      - global_superuser
   analyst:
     # Can query and run evaluations/experiments, but cannot rebuild, read the
     # audit trail, or change governance.
@@ -43,3 +54,20 @@ roles:
 # Optional API-key -> role mapping. Keys are never stored in the repo; this
 # section is a placeholder that operators fill in locally.
 api_keys: {}
+
+# Global superusers (issue #301). Subjects listed here can administer every
+# tenant/org and grant privileged roles regardless of their role mapping. Seed
+# additional subjects per environment with GENAI_SUPERUSERS=sub1,sub2.
+superusers: []
+
+# Organizations group tenants for org-scoped administrators (issue #301).
+# A tenant declares its organization with `organization_id` in tenants.yaml.
+organizations:
+  default:
+    name: Default organization
+    description: Single-tenant default organization.
+    tenant_ids: [default]
+  example-org:
+    name: Example organization
+    description: Example multi-tenant organization.
+    tenant_ids: [example]

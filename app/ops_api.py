@@ -5,11 +5,14 @@ the query endpoint. It backs a spend window (governance status), a LRU of
 redacted traces and aggregate latency/failure/cost metrics.
 """
 
+import csv
+import io
 import math
 import threading
 import time
 import uuid
 from collections import Counter, OrderedDict, deque
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional
 
@@ -22,7 +25,10 @@ from app.schemas import (
     EvalAlertsResponse,
     EvalTrendsResponse,
     GovernanceStatusResponse,
+    GuardrailDecisionsResponse,
     MetricsResponse,
+    ModelSeriesResponse,
+    TraceResponse,
 )
 from core.registry.pii_registry import PiiRegistry
 from core.services.attribution import AttributionContext, current_attribution
@@ -30,6 +36,46 @@ from core.services.failure_classifier import FailureType
 from core.services.observability import SensitiveDataRedactor
 
 _LATENCY_SUFFIXES = ("_ms",)
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_CSV_COLUMNS = (
+    "request_id",
+    "timestamp",
+    "tenant",
+    "workspace",
+    "app",
+    "user",
+    "cost_center",
+    "model",
+    "success",
+    "failure_type",
+    "failure_tags",
+    "total_latency_ms",
+)
+
+
+def _parse_timestamp(value: Any, name: str) -> Optional[float]:
+    """Parse an epoch seconds or ISO-8601 timestamp filter."""
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        pass
+    text = str(value).strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(text).timestamp()
+    except ValueError as exc:
+        raise ValueError(f"Invalid {name}: {value!r}") from exc
+
+
+def _csv_cell(value: Any, redactor: SensitiveDataRedactor) -> str:
+    text = "" if value is None else str(value)
+    text = redactor.redact_text(text)
+    if text.startswith(_FORMULA_PREFIXES):
+        text = "'" + text
+    return text
 
 
 def _build_redactor(observability_config_path: Optional[Path]) -> SensitiveDataRedactor:
@@ -83,9 +129,23 @@ class RunHistory:
         redactor: Optional[SensitiveDataRedactor] = None,
         observability_config_path: Optional[Any] = None,
         store: Optional[Any] = None,
+        max_window_seconds: float = 604800.0,
+        export_max_rows: int = 1000,
+        series_bucket_seconds: int = 3600,
+        series_max_points: int = 240,
+        series_max_models: int = 50,
+        max_decisions: int = 1000,
+        decision_page_size_max: int = 100,
     ):
         self.max_runs = int(max_runs)
         self.max_traces = int(max_traces)
+        self.max_window_seconds = float(max_window_seconds)
+        self.export_max_rows = int(export_max_rows)
+        self.series_bucket_seconds = int(series_bucket_seconds)
+        self.series_max_points = int(series_max_points)
+        self.series_max_models = int(series_max_models)
+        self.max_decisions = int(max_decisions)
+        self.decision_page_size_max = max(1, int(decision_page_size_max))
         self._runs: Deque[Dict[str, Any]] = deque(maxlen=self.max_runs)
         self._traces: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
         self._lock = threading.Lock()
@@ -144,6 +204,7 @@ class RunHistory:
         result: Dict[str, Any],
         tenant: Optional[str] = None,
         attribution: Optional[Dict[str, Any]] = None,
+        timestamp: Optional[float] = None,
     ) -> None:
         cost = result.get("cost") or {}
         latency = {
@@ -153,20 +214,54 @@ class RunHistory:
         }
         failure_type = result.get("failure_type")
         failure_tags = [str(tag) for tag in (result.get("failure_tags") or [])]
+        recorded_at = round(
+            float(timestamp if timestamp is not None else time.time()), 6
+        )
+        cache_hit = result.get("cache_hit") is True
         guardrail_decisions: List[Dict[str, str]] = []
+        guardrail_history: List[Dict[str, Any]] = []
         # Cache hits replay the original decisions without running a guardrail
-        # (issue #87), so they are excluded from hit-rate aggregation.
-        if result.get("cache_hit") is not True:
-            for decision in result.get("guardrail_decisions") or []:
-                if not isinstance(decision, dict):
-                    continue
+        # (issue #87), so they are excluded from hit-rate aggregation. They are
+        # still recorded in the per-decision history with ``replayed=True`` so
+        # the console can explain the replay without inflating hit-rate (#313).
+        for decision in result.get("guardrail_decisions") or []:
+            if not isinstance(decision, dict):
+                continue
+            name = str(decision.get("guardrail") or "unknown")
+            outcome = str(decision.get("decision") or "allow")
+            stage = str(decision.get("stage") or "")
+            if not cache_hit:
                 guardrail_decisions.append(
                     {
-                        "guardrail": str(decision.get("guardrail") or "unknown"),
-                        "decision": str(decision.get("decision") or "allow"),
-                        "stage": str(decision.get("stage") or ""),
+                        "guardrail": name,
+                        "decision": outcome,
+                        "stage": stage,
                     }
                 )
+            if (
+                self.max_decisions <= 0
+                or len(guardrail_history) >= self.max_decisions
+            ):
+                continue
+            labels = [
+                self._redactor.redact_text(str(label))
+                for label in (decision.get("labels") or [])
+            ]
+            reason = decision.get("reason")
+            guardrail_history.append(
+                {
+                    "request_id": request_id,
+                    "guardrail": name,
+                    "decision": outcome,
+                    "stage": stage,
+                    "labels": labels,
+                    "reason": self._redactor.redact_text(str(reason))
+                    if reason is not None
+                    else None,
+                    "timestamp": recorded_at,
+                    "replayed": cache_hit,
+                }
+            )
         raw_attribution = attribution
         if raw_attribution is None:
             raw_attribution = result.get("attribution")
@@ -181,19 +276,26 @@ class RunHistory:
         else:
             context = current_attribution() or AttributionContext()
             dimensions = context.dimensions()
+        trace = result.get("observability")
+        model = None
+        if isinstance(trace, dict):
+            model = trace.get("llm_model")
+        if not model:
+            model = result.get("llm_model")
         entry = {
             "request_id": request_id,
-            "timestamp": round(float(time.time()), 6),
+            "timestamp": recorded_at,
             "tenant": tenant if tenant is not None else result.get("tenant"),
             "attribution": dimensions,
+            "model": str(model or "unknown"),
             "success": not result.get("error") and not failure_type,
             "failure_type": failure_type,
             "failure_tags": failure_tags,
             "cost_usd": float(cost.get("estimated_cost_usd") or 0.0),
             "latency": latency,
             "guardrail_decisions": guardrail_decisions,
+            "guardrail_history": guardrail_history,
         }
-        trace = result.get("observability")
         with self._lock:
             self._runs.append(entry)
             if isinstance(trace, (dict, list)) and request_id:
@@ -269,19 +371,67 @@ class RunHistory:
         with self._lock:
             return len(self._traces)
 
-    def _runs_for(self, tenant: Optional[str]) -> List[Dict[str, Any]]:
+    def _runs_for(
+        self,
+        tenant: Optional[str],
+        *,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
         stored = self._stored_runs()
         if stored:
             runs = stored
         else:
             with self._lock:
                 runs = list(self._runs)
-        if tenant is None:
-            return runs
-        return [entry for entry in runs if entry.get("tenant") == str(tenant)]
+        if tenant is not None:
+            runs = [entry for entry in runs if entry.get("tenant") == str(tenant)]
+        if since is not None:
+            runs = [
+                entry
+                for entry in runs
+                if float(entry.get("timestamp") or 0.0) >= float(since)
+            ]
+        if until is not None:
+            runs = [
+                entry
+                for entry in runs
+                if float(entry.get("timestamp") or 0.0) <= float(until)
+            ]
+        if app is not None:
+            runs = [
+                entry
+                for entry in runs
+                if str((entry.get("attribution") or {}).get("app") or "default")
+                == str(app)
+            ]
+        if user is not None:
+            runs = [
+                entry
+                for entry in runs
+                if str((entry.get("attribution") or {}).get("user") or "default")
+                == str(user)
+            ]
+        if model is not None:
+            runs = [entry for entry in runs if str(entry.get("model") or "") == str(model)]
+        return runs
 
-    def spend_window(self, tenant: Optional[str] = None) -> Dict[str, Any]:
-        runs = self._runs_for(tenant)
+    def spend_window(
+        self,
+        tenant: Optional[str] = None,
+        *,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        runs = self._runs_for(
+            tenant, since=since, until=until, app=app, user=user, model=model
+        )
         costs = [entry["cost_usd"] for entry in runs]
         total = sum(costs)
         payload: Dict[str, Any] = {
@@ -299,20 +449,35 @@ class RunHistory:
         window_seconds: Optional[float] = None,
         tenant: Optional[str] = None,
         now: Optional[float] = None,
+        *,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Aggregate spend + request counts by attribution dimension (#50).
 
-        ``window_seconds`` filters on the recorded timestamp; omitted means the
-        whole retained history. Dimensions are always present, defaulting to
-        ``default`` so single-tenant deployments still produce a report.
+        ``window_seconds``/``since``/``until`` filter on the recorded timestamp;
+        omitted means the whole retained history. Dimensions are always present,
+        defaulting to ``default`` so single-tenant deployments still produce a
+        report.
         """
-        runs = self._runs_for(tenant)
         cutoff: Optional[float] = None
         if window_seconds is not None:
             cutoff = float(now if now is not None else time.time()) - max(
                 0.0, float(window_seconds)
             )
-            runs = [entry for entry in runs if float(entry.get("timestamp", 0.0)) >= cutoff]
+        if since is not None:
+            cutoff = float(since) if cutoff is None else max(cutoff, float(since))
+        runs = self._runs_for(
+            tenant,
+            since=cutoff,
+            until=until,
+            app=app,
+            user=user,
+            model=model,
+        )
 
         groups: Dict[str, Dict[str, Dict[str, Any]]] = {
             "by_tenant": {},
@@ -356,12 +521,28 @@ class RunHistory:
             "total_cost_usd": total_cost,
             **groups,
         }
+        if until is not None:
+            payload["until"] = round(float(until), 6)
+        for filter_key, filter_value in (("app", app), ("user", user), ("model", model)):
+            if filter_value is not None:
+                payload[filter_key] = str(filter_value)
         if tenant is not None:
             payload["tenant"] = str(tenant)
         return payload
 
-    def metrics(self, tenant: Optional[str] = None) -> Dict[str, Any]:
-        runs = self._runs_for(tenant)
+    def metrics(
+        self,
+        tenant: Optional[str] = None,
+        *,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        runs = self._runs_for(
+            tenant, since=since, until=until, app=app, user=user, model=model
+        )
 
         total = len(runs)
         success_count = sum(1 for entry in runs if entry["success"])
@@ -426,6 +607,245 @@ class RunHistory:
             **({"tenant": str(tenant)} if tenant is not None else {}),
         }
 
+    def export_rows(
+        self,
+        tenant: Optional[str] = None,
+        *,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> List[Dict[str, str]]:
+        """Bounded, redacted CSV-ready rows for governance export (#312)."""
+        runs = self._runs_for(
+            tenant, since=since, until=until, app=app, user=user, model=model
+        )
+        runs = sorted(runs, key=lambda entry: float(entry.get("timestamp") or 0.0))
+        cap = self.export_max_rows
+        if limit is not None:
+            cap = min(cap, max(0, int(limit)))
+        rows: List[Dict[str, str]] = []
+        for entry in runs[-cap:] if cap else []:
+            dimensions = entry.get("attribution") or {}
+            latency = entry.get("latency") or {}
+            rows.append(
+                {
+                    "request_id": _csv_cell(entry.get("request_id"), self._redactor),
+                    "timestamp": _csv_cell(entry.get("timestamp"), self._redactor),
+                    "tenant": _csv_cell(entry.get("tenant"), self._redactor),
+                    "workspace": _csv_cell(dimensions.get("workspace"), self._redactor),
+                    "app": _csv_cell(dimensions.get("app"), self._redactor),
+                    "user": _csv_cell(dimensions.get("user"), self._redactor),
+                    "cost_center": _csv_cell(
+                        dimensions.get("cost_center"), self._redactor
+                    ),
+                    "model": _csv_cell(entry.get("model"), self._redactor),
+                    "success": _csv_cell(bool(entry.get("success")), self._redactor),
+                    "failure_type": _csv_cell(
+                        entry.get("failure_type") or "", self._redactor
+                    ),
+                    "failure_tags": _csv_cell(
+                        ";".join(str(tag) for tag in entry.get("failure_tags") or []),
+                        self._redactor,
+                    ),
+                    "total_latency_ms": _csv_cell(
+                        latency.get("total_ms", ""), self._redactor
+                    ),
+                }
+            )
+        return rows
+
+    def model_series(
+        self,
+        tenant: Optional[str] = None,
+        *,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+        bucket_seconds: Optional[int] = None,
+        max_points: Optional[int] = None,
+        now: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Per-model cost/latency totals plus a bounded time-bucket series (#312)."""
+        runs = self._runs_for(
+            tenant, since=since, until=until, app=app, user=user, model=model
+        )
+        bucket = max(1, int(bucket_seconds or self.series_bucket_seconds))
+        point_cap = max(1, int(max_points or self.series_max_points))
+        point_cap = min(point_cap, self.series_max_points)
+        end = float(until if until is not None else (now or time.time()))
+        start = float(since) if since is not None else end
+        if since is None and runs:
+            start = min(float(entry.get("timestamp") or 0.0) for entry in runs)
+        if start > end:
+            start = end
+        span = max(0.0, end - start)
+        if span / bucket > point_cap:
+            bucket = max(1, int(math.ceil(span / point_cap)))
+
+        grouped: Dict[str, List[Dict[str, Any]]] = {}
+        for entry in runs:
+            grouped.setdefault(str(entry.get("model") or "unknown"), []).append(entry)
+
+        entries: List[Dict[str, Any]] = []
+        for name, model_runs in grouped.items():
+            costs = sorted(float(entry.get("cost_usd") or 0.0) for entry in model_runs)
+            latencies = sorted(
+                float((entry.get("latency") or {}).get("total_ms") or 0.0)
+                for entry in model_runs
+            )
+            failures = sum(1 for entry in model_runs if not entry.get("success"))
+            buckets: Dict[int, List[Dict[str, Any]]] = {}
+            for entry in model_runs:
+                index = int(
+                    max(0.0, float(entry.get("timestamp") or 0.0) - start) // bucket
+                )
+                buckets.setdefault(index, []).append(entry)
+            series = []
+            for index in sorted(buckets)[:point_cap]:
+                bucket_runs = buckets[index]
+                bucket_latency = [
+                    float((entry.get("latency") or {}).get("total_ms") or 0.0)
+                    for entry in bucket_runs
+                ]
+                series.append(
+                    {
+                        "bucket_start": round(start + index * bucket, 6),
+                        "requests": len(bucket_runs),
+                        "failures": sum(
+                            1 for entry in bucket_runs if not entry.get("success")
+                        ),
+                        "cost_usd": round(
+                            sum(
+                                float(entry.get("cost_usd") or 0.0)
+                                for entry in bucket_runs
+                            ),
+                            6,
+                        ),
+                        "mean_latency_ms": round(
+                            sum(bucket_latency) / len(bucket_latency), 4
+                        )
+                        if bucket_latency
+                        else None,
+                    }
+                )
+            entries.append(
+                {
+                    "model": name,
+                    "requests": len(model_runs),
+                    "successes": len(model_runs) - failures,
+                    "failures": failures,
+                    "cost_usd": round(sum(costs), 6),
+                    "latency_ms": _latency_stat(latencies),
+                    "series": series,
+                }
+            )
+        entries.sort(key=lambda item: (-item["cost_usd"], item["model"]))
+        entries = entries[: self.series_max_models]
+        payload: Dict[str, Any] = {
+            "models": entries,
+            "window_seconds": round(span, 6) if since is not None else None,
+            "since": round(start, 6) if since is not None else None,
+            "until": round(end, 6),
+            "bucket_seconds": float(bucket),
+            "max_points": point_cap,
+        }
+        if tenant is not None:
+            payload["tenant"] = str(tenant)
+        return payload
+
+    def guardrail_decisions(
+        self,
+        tenant: Optional[str] = None,
+        *,
+        request_id: Optional[str] = None,
+        guardrail: Optional[str] = None,
+        decision: Optional[str] = None,
+        stage: Optional[str] = None,
+        since: Optional[float] = None,
+        until: Optional[float] = None,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> Dict[str, Any]:
+        """Bounded, redacted per-guardrail decision history (#313)."""
+        runs = self._runs_for(tenant, since=since, until=until)
+        rows: List[Dict[str, Any]] = []
+        if self.max_decisions > 0:
+            for entry in runs:
+                for item in entry.get("guardrail_history") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    if request_id is not None and str(item.get("request_id")) != str(
+                        request_id
+                    ):
+                        continue
+                    if guardrail is not None and str(item.get("guardrail")) != str(
+                        guardrail
+                    ):
+                        continue
+                    if decision is not None and str(item.get("decision")) != str(
+                        decision
+                    ):
+                        continue
+                    if stage is not None and str(item.get("stage")) != str(stage):
+                        continue
+                    rows.append(
+                        {
+                            "request_id": str(item.get("request_id") or ""),
+                            "tenant": entry.get("tenant"),
+                            "guardrail": str(item.get("guardrail") or "unknown"),
+                            "decision": str(item.get("decision") or "allow"),
+                            "stage": str(item.get("stage") or ""),
+                            "labels": list(item.get("labels") or []),
+                            "reason": item.get("reason"),
+                            "timestamp": float(item.get("timestamp") or 0.0),
+                            "replayed": bool(item.get("replayed", False)),
+                        }
+                    )
+        rows.sort(
+            key=lambda row: (
+                row["timestamp"],
+                row["request_id"],
+                row["guardrail"],
+                row["stage"],
+            ),
+            reverse=True,
+        )
+        rows = rows[: self.max_decisions]
+        total = len(rows)
+        page = max(1, int(page))
+        page_size = max(1, min(int(page_size), self.decision_page_size_max))
+        start = (page - 1) * page_size
+        items = rows[start : start + page_size]
+        pages = int(math.ceil(total / page_size)) if total else 0
+        payload: Dict[str, Any] = {
+            "decisions": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "pages": pages,
+            "has_more": start + len(items) < total,
+            "filters": {
+                key: value
+                for key, value in (
+                    ("request_id", request_id),
+                    ("guardrail", guardrail),
+                    ("decision", decision),
+                    ("stage", stage),
+                )
+                if value is not None
+            },
+            "since": round(float(since), 6) if since is not None else None,
+            "until": round(float(until), 6) if until is not None else None,
+        }
+        if tenant is not None:
+            payload["tenant"] = str(tenant)
+        return payload
+
 
 def register_ops_routes(
     application: FastAPI,
@@ -488,14 +908,172 @@ def register_ops_routes(
             return str(caller) if caller is not None else None, None
         return (str(requested) if requested is not None else None), None
 
-    @application.get("/v1/governance/status", response_model=GovernanceStatusResponse)
-    def governance_status(request: Request, tenant: Optional[str] = None):
+    def _resolve_window(
+        request: Request,
+        history: Any,
+        window_seconds: Optional[float],
+        since_raw: Optional[str],
+        until_raw: Optional[str],
+    ):
+        """Resolve bounded time filters, returning (window, error) (#312)."""
+        request_id = _request_id(request)
+
+        def _invalid(reason: str, tag: str):
+            return None, JSONResponse(
+                status_code=400,
+                content=error_envelope(
+                    reason,
+                    FailureType.INVALID_REQUEST.value,
+                    [tag],
+                    request_id,
+                ),
+            )
+
+        try:
+            since = _parse_timestamp(since_raw, "since")
+            until = _parse_timestamp(until_raw, "until")
+        except ValueError as exc:
+            return _invalid(str(exc), "invalid_time_filter")
+        now = time.time()
+        if until is None:
+            until = now
+        effective_since = since
+        applied_window: Optional[float] = None
+        if window_seconds is not None:
+            try:
+                requested = float(window_seconds)
+            except (TypeError, ValueError):
+                return _invalid("window_seconds must be a number.", "invalid_window")
+            if requested < 0:
+                return _invalid("window_seconds must be non-negative.", "invalid_window")
+            applied_window = min(requested, history.max_window_seconds)
+            cutoff = until - applied_window
+            effective_since = (
+                cutoff if effective_since is None else max(effective_since, cutoff)
+            )
+        if effective_since is not None and effective_since > until:
+            return _invalid("since must be before until.", "invalid_time_filter")
+        return {
+            "since": effective_since,
+            "until": until,
+            "window_seconds": round(until - effective_since, 6)
+            if effective_since is not None
+            else None,
+            "applied_window_seconds": applied_window,
+        }, None
+
+    @application.get(
+        "/v1/guardrails/decisions", response_model=GuardrailDecisionsResponse
+    )
+    def guardrail_decisions_endpoint(
+        request: Request,
+        tenant: Optional[str] = None,
+        request_id: Optional[str] = None,
+        guardrail: Optional[str] = None,
+        decision: Optional[str] = None,
+        stage: Optional[str] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+        page: int = 1,
+        page_size: Optional[int] = None,
+    ):
+        """Bounded, redacted per-guardrail decision history (#313)."""
         history, error = _history(request)
         if error is not None:
             return error
         scope, scope_error = _tenant_scope(request, tenant)
         if scope_error is not None:
             return scope_error
+        effective_page_size = (
+            min(50, history.decision_page_size_max)
+            if page_size is None
+            else int(page_size)
+        )
+        if (
+            page < 1
+            or effective_page_size < 1
+            or effective_page_size > history.decision_page_size_max
+        ):
+            return JSONResponse(
+                status_code=400,
+                content=error_envelope(
+                    "page must be >= 1 and page_size must be within the configured bound.",
+                    FailureType.INVALID_REQUEST.value,
+                    ["invalid_pagination"],
+                    _request_id(request),
+                ),
+            )
+        if decision is not None and decision not in ("allow", "redact", "block"):
+            return JSONResponse(
+                status_code=400,
+                content=error_envelope(
+                    "decision must be one of allow, redact or block.",
+                    FailureType.INVALID_REQUEST.value,
+                    ["invalid_decision"],
+                    _request_id(request),
+                ),
+            )
+        try:
+            since_value = _parse_timestamp(since, "since")
+            until_value = _parse_timestamp(until, "until")
+        except ValueError as exc:
+            return JSONResponse(
+                status_code=400,
+                content=error_envelope(
+                    str(exc),
+                    FailureType.INVALID_REQUEST.value,
+                    ["invalid_time_filter"],
+                    _request_id(request),
+                ),
+            )
+        if (
+            since_value is not None
+            and until_value is not None
+            and since_value > until_value
+        ):
+            return JSONResponse(
+                status_code=400,
+                content=error_envelope(
+                    "since must be before until.",
+                    FailureType.INVALID_REQUEST.value,
+                    ["invalid_time_filter"],
+                    _request_id(request),
+                ),
+            )
+        payload = history.guardrail_decisions(
+            scope,
+            request_id=request_id,
+            guardrail=guardrail,
+            decision=decision,
+            stage=stage,
+            since=since_value,
+            until=until_value,
+            page=page,
+            page_size=effective_page_size,
+        )
+        payload["request_id"] = _request_id(request)
+        return GuardrailDecisionsResponse(**payload)
+
+    @application.get("/v1/governance/status", response_model=GovernanceStatusResponse)
+    def governance_status(
+        request: Request,
+        tenant: Optional[str] = None,
+        window_seconds: Optional[float] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+    ):
+        history, error = _history(request)
+        if error is not None:
+            return error
+        scope, scope_error = _tenant_scope(request, tenant)
+        if scope_error is not None:
+            return scope_error
+        window, window_error = _resolve_window(request, history, window_seconds, since, until)
+        if window_error is not None:
+            return window_error
         request_id = _request_id(request)
 
         governance_config: Dict[str, Any] = {}
@@ -516,11 +1094,24 @@ def register_ops_routes(
             max_cost_per_request_usd=redacted.get("max_cost_per_request_usd"),
             safety_margin_tokens=redacted.get("safety_margin_tokens"),
             avg_chunk_tokens=redacted.get("avg_chunk_tokens"),
-            window=history.spend_window(scope),
+            window=history.spend_window(
+                scope,
+                since=window["since"],
+                until=window["until"],
+                app=app,
+                user=user,
+                model=model,
+            ),
+            window_seconds=window["window_seconds"],
+            since=window["since"],
+            until=window["until"],
+            app=app,
+            user=user,
+            model=model,
             request_id=request_id,
         )
 
-    @application.get("/v1/traces/{request_id}")
+    @application.get("/v1/traces/{request_id}", response_model=TraceResponse)
     def trace_lookup(request: Request, request_id: str, tenant: Optional[str] = None):
         history, error = _history(request)
         if error is not None:
@@ -546,6 +1137,11 @@ def register_ops_routes(
         request: Request,
         tenant: Optional[str] = None,
         window_seconds: Optional[float] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
     ):
         """Spend + request counts grouped by tenant/app/user over a window (#50)."""
         history, error = _history(request)
@@ -554,21 +1150,62 @@ def register_ops_routes(
         scope, scope_error = _tenant_scope(request, tenant)
         if scope_error is not None:
             return scope_error
-        payload = history.attribution_report(
-            window_seconds=window_seconds, tenant=scope
+        window, window_error = _resolve_window(
+            request, history, window_seconds, since, until
         )
+        if window_error is not None:
+            return window_error
+        payload = history.attribution_report(
+            window_seconds=None,
+            tenant=scope,
+            since=window["since"],
+            until=window["until"],
+            app=app,
+            user=user,
+            model=model,
+        )
+        payload["window_seconds"] = window["window_seconds"]
         payload["request_id"] = _request_id(request)
         return AttributionReportResponse(**payload)
 
     @application.get("/v1/metrics", response_model=MetricsResponse)
-    def metrics_endpoint(request: Request, tenant: Optional[str] = None):
+    def metrics_endpoint(
+        request: Request,
+        tenant: Optional[str] = None,
+        window_seconds: Optional[float] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+    ):
         history, error = _history(request)
         if error is not None:
             return error
         scope, scope_error = _tenant_scope(request, tenant)
         if scope_error is not None:
             return scope_error
-        payload = history.metrics(scope)
+        window, window_error = _resolve_window(
+            request, history, window_seconds, since, until
+        )
+        if window_error is not None:
+            return window_error
+        payload = history.metrics(
+            scope,
+            since=window["since"],
+            until=window["until"],
+            app=app,
+            user=user,
+            model=model,
+        )
+        payload["window_seconds"] = window["window_seconds"]
+        payload["since"] = window["since"]
+        payload["until"] = window["until"]
+        payload["filters"] = {
+            key: value
+            for key, value in (("app", app), ("user", user), ("model", model))
+            if value is not None
+        }
         eval_store = getattr(request.app.state, "eval_trends", None)
         if eval_store is not None:
             payload["eval"] = {
@@ -591,7 +1228,104 @@ def register_ops_routes(
         payload["request_id"] = _request_id(request)
         return MetricsResponse(**payload)
 
+    @application.get("/v1/metrics/models", response_model=ModelSeriesResponse)
+    def metrics_models_endpoint(
+        request: Request,
+        tenant: Optional[str] = None,
+        window_seconds: Optional[float] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+        bucket_seconds: Optional[int] = None,
+        max_points: Optional[int] = None,
+    ):
+        """Bounded per-model cost/latency totals and time series (#312)."""
+        history, error = _history(request)
+        if error is not None:
+            return error
+        scope, scope_error = _tenant_scope(request, tenant)
+        if scope_error is not None:
+            return scope_error
+        window, window_error = _resolve_window(
+            request, history, window_seconds, since, until
+        )
+        if window_error is not None:
+            return window_error
+        if bucket_seconds is not None and int(bucket_seconds) < 1:
+            return JSONResponse(
+                status_code=400,
+                content=error_envelope(
+                    "bucket_seconds must be positive.",
+                    FailureType.INVALID_REQUEST.value,
+                    ["invalid_bucket"],
+                    _request_id(request),
+                ),
+            )
+        payload = history.model_series(
+            scope,
+            since=window["since"],
+            until=window["until"],
+            app=app,
+            user=user,
+            model=model,
+            bucket_seconds=bucket_seconds,
+            max_points=max_points,
+        )
+        payload["filters"] = {
+            key: value
+            for key, value in (("app", app), ("user", user), ("model", model))
+            if value is not None
+        }
+        payload["request_id"] = _request_id(request)
+        return ModelSeriesResponse(**payload)
 
+    @application.get("/v1/governance/export.csv")
+    def governance_export(
+        request: Request,
+        tenant: Optional[str] = None,
+        window_seconds: Optional[float] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+        app: Optional[str] = None,
+        user: Optional[str] = None,
+        model: Optional[str] = None,
+        limit: Optional[int] = None,
+    ):
+        """Redacted, formula-safe CSV export of the governance run window (#312)."""
+        history, error = _history(request)
+        if error is not None:
+            return error
+        scope, scope_error = _tenant_scope(request, tenant)
+        if scope_error is not None:
+            return scope_error
+        window, window_error = _resolve_window(
+            request, history, window_seconds, since, until
+        )
+        if window_error is not None:
+            return window_error
+        rows = history.export_rows(
+            scope,
+            since=window["since"],
+            until=window["until"],
+            app=app,
+            user=user,
+            model=model,
+            limit=limit,
+        )
+        buffer = io.StringIO()
+        writer = csv.DictWriter(buffer, fieldnames=list(_CSV_COLUMNS))
+        writer.writeheader()
+        writer.writerows(rows)
+        return Response(
+            content=buffer.getvalue(),
+            media_type="text/csv",
+            headers={
+                "Content-Disposition": 'attachment; filename="governance-export.csv"',
+                "X-Request-ID": _request_id(request),
+            },
+        )
 
     @application.get("/v1/eval/trends", response_model=EvalTrendsResponse)
     def eval_trends_endpoint(

@@ -441,4 +441,4 @@ def test_app_marks_checklist_flags_from_real_screens():
     assert '"guardrails": bool(st.session_state.get("last_guardrail_at"))' in text
     assert '"audit": bool(st.session_state.get("last_audit_at"))' in text
     assert '"admin": bool(st.session_state.get("last_admin_at"))' in text
-    assert "checklist_status(done, capabilities)" in text
+    assert "wireframe_checklist_card(done, capabilities)" in text

@@ -14,6 +14,20 @@ from core.interfaces.pii import PiiDetector, apply_pii_masks
 from core.services.telemetry import build_otel_tracer
 
 
+def _span_id(span: Any) -> Optional[str]:
+    """Return the OTel span id as 16-char hex, or ``None`` when unavailable."""
+    if span is None:
+        return None
+    try:
+        context = span.get_span_context()
+        value = getattr(context, "span_id", None)
+        if value:
+            return format(int(value), "016x")
+    except Exception:  # pragma: no cover - defensive
+        return None
+    return None
+
+
 def _build_otel_from_config(obs_cfg: Optional[dict]) -> Optional[Any]:
     """Build an OTel tracer from the ``observability.otel`` block (issue #47).
 
@@ -235,6 +249,9 @@ class PipelineObservabilityTracker:
         self.request_id = str(uuid.uuid4())
         self.start_perf = time.perf_counter()
         self.stage_latencies_ms: Dict[str, float] = {stage: 0.0 for stage in self.REQUIRED_STAGES}
+        # Ordered stage timeline for the trace waterfall (issue #311). Each
+        # record is metadata only: name/start/duration/status/span id.
+        self.stage_timeline: List[Dict[str, Any]] = []
         self.failure_tags: List[str] = []
         self.metadata: Dict[str, Any] = {}
         # Tenant attribution (issue #48): set by the pipeline before any stage.
@@ -314,13 +331,41 @@ class PipelineObservabilityTracker:
     @contextmanager
     def measure_stage(self, stage_name: str):
         t0 = time.perf_counter()
+        start_ms = round((t0 - self.start_perf) * 1000.0, 4)
         span_cm = self._stage_span(stage_name)
+        status = "success"
+        span_id: Optional[str] = None
         try:
             with span_cm as span:
+                span_id = _span_id(span)
                 yield span
+        except BaseException:
+            # The pipeline classifies the failure outside this context, but the
+            # timeline still records that this stage was the one that raised.
+            status = "failed"
+            raise
         finally:
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 4)
             self.stage_latencies_ms[stage_name] = elapsed_ms
+            self.stage_timeline.append(
+                {
+                    "name": stage_name,
+                    "start_ms": start_ms,
+                    "duration_ms": elapsed_ms,
+                    "status": status,
+                    "span_id": span_id,
+                }
+            )
+
+    def get_stage_timeline(self) -> List[Dict[str, Any]]:
+        """Ordered redacted stage timeline with percentage-of-total shares (#311)."""
+        total_ms = round((time.perf_counter() - self.start_perf) * 1000.0, 4)
+        timeline: List[Dict[str, Any]] = []
+        for record in self.stage_timeline:
+            duration = float(record.get("duration_ms") or 0.0)
+            share = round((duration / total_ms) * 100.0, 2) if total_ms > 0 else 0.0
+            timeline.append({**record, "share_pct": share})
+        return timeline
 
     def _stage_span(self, stage_name: str):
         """Open an OTel child span for a stage (no-op when tracing is off)."""

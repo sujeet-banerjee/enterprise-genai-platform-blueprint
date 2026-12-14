@@ -25,13 +25,13 @@ flowchart TB
 
         subgraph API [API layer - app/main.py]
             MW["HTTP middleware<br/>request id, identity/SCIM, tenancy,<br/>RBAC, attribution"]
-            ROUTES["43 HTTP routes<br/>query, batch, operations, evaluate,<br/>experiments, rebuild, ops, admin,<br/>audit, approvals"]
-            STATE["Lifespan state<br/>pipeline, config revision, history,<br/>audit, approvals, stores"]
+            ROUTES["72 HTTP routes<br/>query, batch, operations, evaluate,<br/>experiments, dataset jobs, feedback, rebuild, ops,<br/>admin, audit, approvals, auth providers, tenant API keys,<br/>roles, users, superusers, organizations, guardrail decisions"]
+            STATE["Lifespan state<br/>pipeline, config revision, history,<br/>audit, approvals, auth providers, stores"]
         end
 
         subgraph COMP [Composition root - app/bootstrap.py]
             CFG["Typed config + secrets<br/>config/*.yaml -> core/config/"]
-            REG["Registries<br/>models, retrievers, rerankers,<br/>evaluators, guardrails, policies,<br/>query expansion, PII, connectors"]
+            REG["Registries<br/>models, retrievers, rerankers,<br/>evaluators, guardrails, policies,<br/>query expansion, PII, connectors,<br/>auth providers"]
             BUILD["assemble_components()<br/>PipelineComponents"]
         end
 

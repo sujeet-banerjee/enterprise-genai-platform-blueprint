@@ -49,6 +49,7 @@ def test_all_shipped_configs_validate():
     # Every schema-backed shipped config is present and valid.
     assert set(results) == {
         "access_control.yaml",
+        "auth_providers.yaml",
         "api.yaml",
         "audit.yaml",
         "eval_datasets.yaml",

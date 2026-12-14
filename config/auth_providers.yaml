@@ -1,0 +1,64 @@
+enabled: false
+default_provider: ""
+presets:
+  generic:
+    claims:
+      subject: sub
+      groups: groups
+      role: role
+      tenant: tenant
+      workspace: workspace
+      app: app
+      email: email
+      cost_center: cost_center
+  keycloak:
+    claims:
+      subject: sub
+      groups: realm_access.roles
+      role: role
+      tenant: tenant
+      workspace: workspace
+      app: app
+      email: preferred_username
+      cost_center: cost_center
+  okta:
+    claims:
+      subject: sub
+      groups: groups
+      role: role
+      tenant: tenant
+      workspace: workspace
+      app: app
+      email: email
+      cost_center: cost_center
+  azure_ad:
+    claims:
+      subject: oid
+      groups: roles
+      role: role
+      tenant: tid
+      workspace: workspace
+      app: app
+      email: preferred_username
+      cost_center: cost_center
+  google:
+    claims:
+      subject: sub
+      groups: groups
+      role: role
+      tenant: hd
+      workspace: workspace
+      app: app
+      email: email
+      cost_center: cost_center
+  saml_bridge:
+    claims:
+      subject: sub
+      groups: groups
+      role: role
+      tenant: tenant
+      workspace: workspace
+      app: app
+      email: email
+      cost_center: cost_center
+providers: {}

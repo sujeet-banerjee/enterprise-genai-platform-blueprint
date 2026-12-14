@@ -16,7 +16,7 @@ version; unknown future values are accepted with a migration note handled by the
 validator (see :mod:`core.config.validator`).
 """
 
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -244,17 +244,55 @@ class OperationsConfig(BaseModel):
     list_limit_max: Optional[int] = Field(default=None, ge=1)
 
 
+class ApiKeysConfig(_StrictModel):
+    enabled: Optional[bool] = None
+    hmac_secret_env: Optional[str] = None
+    key_prefix: Optional[str] = None
+    default_roles: Optional[List[str]] = None
+    max_page_size: Optional[int] = None
+
+
+class MetricsViewConfig(_StrictModel):
+    window_max_seconds: Optional[float] = Field(default=None, ge=0)
+    export_max_rows: Optional[int] = Field(default=None, ge=0)
+    series_bucket_seconds: Optional[int] = Field(default=None, ge=1)
+    series_max_points: Optional[int] = Field(default=None, ge=1)
+    series_max_models: Optional[int] = Field(default=None, ge=1)
+
+
+class GuardrailHistoryConfig(_StrictModel):
+    max_decisions: Optional[int] = Field(default=None, ge=0)
+    page_size_max: Optional[int] = Field(default=None, ge=1)
+
+
+class FeedbackConfig(_StrictModel):
+    enabled: Optional[bool] = None
+    categories: Optional[List[str]] = None
+    max_comment_chars: Optional[int] = Field(default=None, ge=1)
+    max_screen_chars: Optional[int] = Field(default=None, ge=1)
+    max_request_id_chars: Optional[int] = Field(default=None, ge=1)
+    max_items: Optional[int] = Field(default=None, ge=1)
+    default_page_size: Optional[int] = Field(default=None, ge=1)
+    page_size_max: Optional[int] = Field(default=None, ge=1)
+
+
 class ApiConfig(_StrictModel):
     require_api_key: Optional[bool] = None
     api_key: Optional[str] = None
+    api_keys: Optional[ApiKeysConfig] = None
     allow_rebuild: Optional[bool] = None
     history_max_runs: Optional[int] = None
     trace_store_max: Optional[int] = None
     max_batch_size: Optional[int] = None
     batch_max_workers: Optional[int] = None
     approvals_page_size_max: Optional[int] = None
+    approvals_bulk_max: Optional[int] = None
+    audit_export_max_rows: Optional[int] = Field(default=None, ge=0)
     rate_limit: Optional[RateLimitConfig] = None
     operations: Optional[OperationsConfig] = None
+    metrics: Optional[MetricsViewConfig] = None
+    guardrail_history: Optional[GuardrailHistoryConfig] = None
+    feedback: Optional[FeedbackConfig] = None
 
 
 # -- audit.yaml ----------------------------------------------------------
@@ -274,6 +312,17 @@ class AuditRetentionSection(_OpenModel):
     tenants: Optional[Dict[str, int]] = None
 
 
+class RepositoriesConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = False
+    mode: Literal["shared", "namespaced"] = "shared"
+    schema_version: int = Field(default=1, ge=1)
+    ttl_seconds: Optional[float] = Field(default=None, gt=0)
+    max_page_size: int = Field(default=500, ge=1)
+    list_limit: int = Field(default=10000, ge=1)
+    namespaces: Optional[Dict[str, str]] = None
+
+
 class PersistenceConfig(_StrictModel):
     model_config = ConfigDict(extra="allow")
     backend: str = "memory"
@@ -283,6 +332,7 @@ class PersistenceConfig(_StrictModel):
     database_url: Optional[str] = None
     max_entries: int = 1000
     retention_seconds: Optional[int] = None
+    repositories: Optional[RepositoriesConfig] = None
 
 
 class AuditConfig(_StrictModel):
@@ -302,11 +352,22 @@ class RoleEntry(_OpenModel):
     allowed_models: Optional[List[str]] = None
 
 
+class OrganizationEntry(_OpenModel):
+    id: Optional[str] = None
+    name: Optional[str] = None
+    tenant_ids: List[str] = Field(default_factory=list)
+    description: Optional[str] = None
+
+
 class AccessControlConfig(_StrictModel):
     enabled: Optional[bool] = None
     default_role: Optional[str] = None
     roles: Dict[str, RoleEntry] = Field(default_factory=dict)
     api_keys: Dict[str, str] = Field(default_factory=dict)
+    #: Seeded global superusers (subjects/emails). Env ``GENAI_SUPERUSERS``
+    #: (comma-separated) is additive (issue #301).
+    superusers: List[str] = Field(default_factory=list)
+    organizations: Dict[str, OrganizationEntry] = Field(default_factory=dict)
 
 
 # -- tenants.yaml --------------------------------------------------------
@@ -316,6 +377,7 @@ class TenantEntry(_OpenModel):
     workspace: Optional[str] = None
     app: Optional[str] = None
     cost_center: Optional[str] = None
+    organization_id: Optional[str] = None
     budget_cap_usd: Optional[float] = None
     top_k_max: Optional[int] = None
     allowed_models: Optional[List[str]] = None
@@ -399,16 +461,52 @@ class IdentityConfig(_StrictModel):
     algorithms: List[str] = Field(default_factory=list)
     secret: Optional[str] = None
     leeway_seconds: Optional[int] = None
+    subject_claim: Optional[str] = None
     group_claim: Optional[str] = None
     role_claim: Optional[str] = None
     tenant_claim: Optional[str] = None
+    workspace_claim: Optional[str] = None
+    app_claim: Optional[str] = None
     cost_center_claim: Optional[str] = None
+    email_claim: Optional[str] = None
     group_role_map: Dict[str, str] = Field(default_factory=dict)
     default_role: Optional[str] = None
     allow_anonymous: Optional[bool] = None
     allow_api_keys: Optional[bool] = None
     scim: Optional[IdentityScimSection] = None
     saml: Optional[IdentitySamlSection] = None
+
+
+# -- auth_providers.yaml ---------------------------------------------------
+
+
+class AuthProviderEntry(_OpenModel):
+    type: Optional[str] = None
+    preset: Optional[str] = None
+    enabled: Optional[bool] = None
+    priority: Optional[int] = None
+    tenant_scope: List[str] = Field(default_factory=list)
+    description: Optional[str] = None
+    issuer: Optional[str] = None
+    jwks_uri: Optional[str] = None
+    audience: Optional[str] = None
+    algorithms: List[str] = Field(default_factory=list)
+    secret: Optional[str] = None
+    leeway_seconds: Optional[int] = None
+    claims: Dict[str, str] = Field(default_factory=dict)
+    group_role_map: Dict[str, str] = Field(default_factory=dict)
+    default_role: Optional[str] = None
+    allow_anonymous: Optional[bool] = None
+    allow_api_keys: Optional[bool] = None
+    scim: Optional[IdentityScimSection] = None
+    saml: Optional[IdentitySamlSection] = None
+
+
+class AuthProvidersConfig(_StrictModel):
+    enabled: Optional[bool] = None
+    default_provider: Optional[str] = None
+    presets: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    providers: Dict[str, AuthProviderEntry] = Field(default_factory=dict)
 
 
 # -- attribution.yaml ----------------------------------------------------
@@ -491,11 +589,22 @@ class EvalDatasetSpec(_OpenModel):
     thresholds: Dict[str, Any] = Field(default_factory=dict)
 
 
+class EvalDatasetRunsConfig(_OpenModel):
+    enabled: bool = True
+    max_workers: Optional[int] = None
+    max_jobs: Optional[int] = None
+    max_cases: Optional[int] = None
+    max_case_results: Optional[int] = None
+    timeout_seconds: Optional[int] = None
+    store_ttl_seconds: Optional[int] = None
+
+
 class EvalDatasetsConfig(_StrictModel):
     enabled: bool = False
     default_dataset: Optional[str] = None
     datasets: Dict[str, Union[EvalDatasetSpec, str]] = Field(default_factory=dict)
     regression: EvalDatasetsRegressionConfig = Field(default_factory=EvalDatasetsRegressionConfig)
+    runs: EvalDatasetRunsConfig = Field(default_factory=EvalDatasetRunsConfig)
 
 
 # -- optimization.yaml (issue #181) -------------------------------------
@@ -552,6 +661,7 @@ SCHEMAS: Dict[str, Any] = {
     "api": ApiConfig,
     "tenants": TenantsConfig,
     "identity": IdentityConfig,
+    "auth_providers": AuthProvidersConfig,
     "attribution": AttributionConfig,
     "acl": AclConfig,
     "access_control": AccessControlConfig,

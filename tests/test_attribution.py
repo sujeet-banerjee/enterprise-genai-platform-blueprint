@@ -271,7 +271,9 @@ def test_audit_event_carries_attribution(tmp_path):
             json={"query": "hello"},
             headers={"X-Tenant-ID": "acme"},
         )
-        events = client.get("/v1/audit").json()["events"]
+        events = client.get(
+            "/v1/audit", headers={"X-Tenant-ID": "acme"}
+        ).json()["events"]
 
     governance = [e for e in events if e.get("event_type") == "governance"]
     assert governance, "expected a governance audit event"

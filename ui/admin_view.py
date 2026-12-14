@@ -26,6 +26,24 @@ from ui.responsive import responsive_table_markdown
 
 _MAX_TEXT = 120
 
+WIREFRAME_TITLE = "Admin - tenant policy, directory and audit evidence"
+WIREFRAME_MOCKUP_LABEL = "Illustrative mock-up"
+WIREFRAME_HINT = "HTTP-only console"
+WIREFRAME_TENANTS_SECTION = "Tenants"
+WIREFRAME_USERS_SECTION = "Users (identity directory)"
+WIREFRAME_AUDIT_SECTION = "Recent audit (metadata only)"
+WIREFRAME_CHANGE_HINT = (
+    "Tenant updates: select tenant, set optional cap, tick confirmation, then submit"
+)
+WIREFRAME_RAW_CAPTION = "Raw payload (redacted) expander below"
+WIREFRAME_TENANT_SCOPE = "Tenant scope: requests are scoped to the resolved tenant"
+WIREFRAME_TENANT_SCOPE_OFF = (
+    "Tenant scope: tenancy is disabled; single-tenant mode"
+)
+WIREFRAME_CHANGE_CONTROL = (
+    "Change control: confirm update tenant configuration before submitting"
+)
+
 
 def _mapping(value: Any) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
@@ -58,6 +76,14 @@ def _count_text(value: Any) -> str:
     if isinstance(value, float):
         return f"{value:,.2f}".rstrip("0").rstrip(".")
     return _short(value)
+
+
+def _money_text(value: Any) -> str:
+    if isinstance(value, bool) or value is None:
+        return "-"
+    if isinstance(value, (int, float)):
+        return f"{value:,.2f}"
+    return _short(value) or "-"
 
 
 def tenant_cards(data: Any) -> List[Dict[str, Any]]:
@@ -251,6 +277,146 @@ def banners_markdown(alerts: Iterable[Mapping[str, Any]]) -> str:
     return "".join(alert_markdown(alert) for alert in alerts or [])
 
 
+def wireframe_tenant_cards(data: Any) -> List[Dict[str, Any]]:
+    """Resolve compact tenant cards with wireframe 252 policy summaries."""
+    payload = _mapping(data)
+    cards = tenant_cards(payload)
+    raw_by_id: Dict[str, Mapping[str, Any]] = {}
+    for raw in payload.get("tenants") or []:
+        tenant = _mapping(raw)
+        if not tenant:
+            continue
+        key = _short(tenant.get("id") or tenant.get("tenant")) or "default"
+        raw_by_id[key] = tenant
+    for card in cards:
+        raw = raw_by_id.get(card["id"], {})
+        details = card.get("details") or {}
+        models = _short(details.get("allowed_models")) or "all configured"
+        if models == "All configured models":
+            models = "all configured"
+        card["budget_text"] = _money_text(raw.get("budget_cap_usd"))
+        card["top_k_text"] = _count_text(raw.get("top_k_max"))
+        card["models_text"] = models
+        card["workspace_app"] = (
+            f"workspace {card['workspace']} / app {card['app']}"
+        )
+    return cards
+
+
+def wireframe_tenant_cards_markdown(cards: Iterable[Mapping[str, Any]]) -> str:
+    """Render wireframe 252 tenant cards without a raw JSON dump."""
+    sections: List[str] = []
+    for card in cards or []:
+        badge = card.get("badge")
+        badge_html = badge_markdown(badge) if isinstance(badge, Mapping) else ""
+        tenant_id = escape(_short(card.get("id")) or "tenant")
+        workspace_app = escape(
+            _short(card.get("workspace_app")) or "workspace - / app -"
+        )
+        budget = escape(_short(card.get("budget_text")) or "-")
+        top_k = escape(_short(card.get("top_k_text")) or "-")
+        models = escape(_short(card.get("models_text")) or "all configured")
+        sections.append(
+            '<section class="genai-card genai-admin-card genai-admin-wireframe-tenant">'
+            f'<div class="genai-admin-card-head"><h4>{tenant_id}</h4>{badge_html}</div>'
+            f'<p class="genai-admin-wireframe-line">{workspace_app}</p>'
+            '<p class="genai-admin-wireframe-line">'
+            f"budget cap {budget} / top_k {top_k}</p>"
+            f'<p class="genai-admin-wireframe-line">models {models}</p></section>'
+        )
+    if not sections:
+        return '<div class="genai-card genai-muted">No tenants returned.</div>'
+    return f'<div class="genai-admin-cards">{"".join(sections)}</div>'
+
+
+def wireframe_admin_kpis(
+    tenants_data: Any, users_data: Any, audit_data: Any
+) -> List[Dict[str, Any]]:
+    """Build the five KPI tiles from approved wireframe 252."""
+    tenants_payload = _mapping(tenants_data)
+    users_payload = _mapping(users_data)
+    audit_payload = _mapping(audit_data)
+    tenant_models = tenant_cards(tenants_payload)
+    user_models = user_rows(users_payload)
+    audit_models = recent_audit_rows(audit_payload)
+    isolation = bool(tenants_payload.get("enabled"))
+    directory = bool(users_payload.get("enabled"))
+    return kpi_strip(
+        [
+            {
+                "label": "Tenant isolation",
+                "value": "On" if isolation else "Off",
+                "status": badge_model("success" if isolation else "warning", "On" if isolation else "Off"),
+            },
+            {"label": "Tenants", "value": len(tenant_models)},
+            {
+                "label": "Directory",
+                "value": "On" if directory else "Off",
+                "status": badge_model("success" if directory else "neutral", "On" if directory else "Off"),
+            },
+            {
+                "label": "Active users",
+                "value": sum(1 for row in user_models if row["status"] == "Active"),
+            },
+            {"label": "Recent events", "value": len(audit_models)},
+        ]
+    )
+
+
+def wireframe_banners(tenants_data: Any, users_data: Any) -> List[Dict[str, Any]]:
+    """Build the two wireframe scope/change banners plus a safe identity note."""
+    tenants_payload = _mapping(tenants_data)
+    users_payload = _mapping(users_data)
+    enabled = bool(tenants_payload.get("enabled"))
+    alerts = [
+        alert_model(
+            "Tenant scope",
+            WIREFRAME_TENANT_SCOPE if enabled else WIREFRAME_TENANT_SCOPE_OFF,
+            tone="warning" if enabled else "info",
+        ),
+        alert_model(
+            "Change control",
+            WIREFRAME_CHANGE_CONTROL,
+            tone="warning",
+            hint="Review the tenant and budget before submitting; confirmation is required.",
+        ),
+    ]
+    if not bool(users_payload.get("enabled")):
+        alerts.append(
+            alert_model(
+                "Identity directory",
+                "Identity is disabled; the user list may be empty in single-tenant mode.",
+                tone="info",
+            )
+        )
+    return alerts
+
+
+def wireframe_section_cards(
+    tenants_html: Any, users_html: Any, audit_html: Any
+) -> List[Dict[str, Any]]:
+    """Build the three approved wireframe 252 evidence sections."""
+    return [
+        section_card_model(
+            WIREFRAME_TENANTS_SECTION,
+            "Resolved tenants and per-tenant policy limits.",
+            tenants_html,
+            actions=["Tenant updates require explicit confirmation"],
+        ),
+        section_card_model(
+            WIREFRAME_USERS_SECTION,
+            "SCIM users visible to this caller.",
+            users_html,
+        ),
+        section_card_model(
+            WIREFRAME_AUDIT_SECTION,
+            "Latest events with request correlation.",
+            audit_html,
+            actions=["Metadata-only CSV export"],
+        ),
+    ]
+
+
 def section_cards(
     tenants_html: Any,
     users_html: Any,
@@ -378,3 +544,64 @@ def admin_view_models(
             }
         ),
     }
+
+
+def wireframe_admin_view_models(
+    tenants_data: Any,
+    users_data: Any,
+    audit_data: Any,
+    access_data: Any = None,
+    view: Any = None,
+) -> Dict[str, Any]:
+    """Build wireframe 252 Admin sections from the shipped Admin view models."""
+    tenants_payload = _mapping(tenants_data)
+    users_payload = _mapping(users_data)
+    audit_payload = _mapping(audit_data)
+    base = (
+        dict(view)
+        if isinstance(view, Mapping)
+        else admin_view_models(tenants_data, users_data, audit_data, access_data)
+    )
+    tenant_models = wireframe_tenant_cards(tenants_payload)
+    user_models = user_rows(users_payload)
+    audit_models = recent_audit_rows(audit_payload)
+    alerts = wireframe_banners(tenants_payload, users_payload)
+    users_html = responsive_table_markdown(
+        user_models,
+        table_markdown=user_table_markdown(user_models),
+        title_columns=["name"],
+        class_name="admin-users",
+        screen="admin",
+    )
+    audit_html = responsive_table_markdown(
+        audit_models,
+        table_markdown=audit_table_markdown(audit_models),
+        title_columns=["event_type"],
+        class_name="admin-audit",
+        screen="admin",
+    )
+    sections = wireframe_section_cards(
+        wireframe_tenant_cards_markdown(tenant_models),
+        users_html,
+        audit_html,
+    )
+    result = dict(base)
+    result.update(
+        {
+            "kpis": wireframe_admin_kpis(
+                tenants_payload, users_payload, audit_payload
+            ),
+            "tenants": tenant_models,
+            "users": user_models,
+            "audit": audit_models,
+            "banners": alerts,
+            "banners_markdown": banners_markdown(alerts),
+            "sections": sections,
+            "sections_markdown": sections_markdown(sections),
+            "mockup": WIREFRAME_MOCKUP_LABEL,
+            "hint": WIREFRAME_HINT,
+            "change_hint": WIREFRAME_CHANGE_HINT,
+            "raw_caption": WIREFRAME_RAW_CAPTION,
+        }
+    )
+    return result

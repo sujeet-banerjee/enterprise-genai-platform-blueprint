@@ -391,7 +391,11 @@ def section_card_markdown(card: Mapping[str, Any]) -> str:
     desc_html = (
         f'<p class="genai-card-description">{escape(description)}</p>' if description else ""
     )
-    actions = [escape(_text(action)) for action in card.get("actions") or [] if _text(action)]
+    actions = [
+        f'<span class="genai-action">{escape(_text(action))}</span>'
+        for action in card.get("actions") or []
+        if _text(action)
+    ]
     actions_html = (
         f'<div class="genai-actions">{"".join(actions)}</div>' if actions else ""
     )
@@ -406,19 +410,23 @@ def detail_drawer_model(
     summary: Any,
     payload: Any = None,
     expander_label: Any = DETAIL_EXPANDER_LABEL,
+    labels: Optional[Mapping[Any, Any]] = None,
+    note: Any = None,
 ) -> Dict[str, Any]:
     return {
         "title": _text(title) or "Details",
-        "summary_rows": key_value_rows(summary),
+        "summary_rows": key_value_rows(summary, labels=labels),
         "payload": redact_payload(payload if payload is not None else {}),
         "expander_label": _text(expander_label) or DETAIL_EXPANDER_LABEL,
+        "note": _text(note),
     }
 
 
 def detail_drawer_markdown(drawer: Mapping[str, Any]) -> str:
     label = _text(drawer.get("expander_label")) or DETAIL_EXPANDER_LABEL
     body = key_value_markdown(drawer.get("summary_rows") or [])
-    body += f'<p class="genai-muted">{escape(label)} below.</p>'
+    note = _text(drawer.get("note")) or f"{label} below."
+    body += f'<p class="genai-muted">{escape(note)}</p>'
     return section_card_markdown(
         section_card_model(
             drawer.get("title") or "Details",

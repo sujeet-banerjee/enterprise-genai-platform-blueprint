@@ -169,11 +169,11 @@ def test_governance_helpers_are_pure_and_bot_win_boundary_is_clean() -> None:
 
 def test_app_wires_structured_governance_and_demotes_raw_payloads() -> None:
     source = Path("ui/app.py").read_text(encoding="utf-8")
-    assert "governance_view_models" in source
+    assert "wireframe_governance_view_models" in source
     assert "cost_chart_markdown" in source
     assert "failure_chart_markdown" in source
-    assert "guardrail_chart_markdown" in source
-    assert "alert_banner_markdown" in source
+    assert "wireframe_guardrail_markdown" in source
+    assert "wireframe_alert_markdown" in source
     assert "Prometheus scrape (advanced)" in source
     assert 'with st.expander("Spend window (raw)", expanded=False)' in source
 

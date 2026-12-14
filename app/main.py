@@ -2,23 +2,29 @@ import os
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Dict, Optional, Tuple, Union
 
+import yaml
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.admin_api import register_admin_routes
+from app.api_key_api import register_api_key_routes
 from app.approval_api import register_approval_routes
 from app.audit_api import register_audit_routes
+from app.auth_provider_api import register_auth_provider_routes
 from app.bootstrap import (
     assemble_components,
     generation_config_from_model,
     load_config,
     validate_startup_configs,
 )
+from app.dataset_api import EvalDatasetService, register_dataset_routes
 from app.evaluation_api import EvaluationService, register_evaluation_routes
+from app.feedback_api import register_feedback_routes
 from app.introspection import IntrospectionService
-from app.operations_api import register_operations_routes
+from app.operations_api import operation_owner, register_operations_routes
 from app.ops_api import RunHistory, register_ops_routes
 from app.pipeline import RAGPipeline
 from app.schemas import (
@@ -35,13 +41,15 @@ from app.schemas import (
     RetrieversResponse,
     TenantInfo,
     TenantsResponse,
-    TenantUpdateRequest,
 )
 from app.scim_api import register_scim_routes
 from app.whatif_api import PipelineRebuildService, describe_pipeline, register_whatif_routes
 from core.config.generation_config import GenerationConfig
+from core.repositories import build_repositories
 from core.services.access_control import AccessController
 from core.services.acl import AclSettings
+from core.services.admin import AdminService
+from core.services.api_keys import ApiKeyError, ApiKeySettings, TenantApiKeyService
 from core.services.attribution import (
     AttributionContext,
     AttributionSettings,
@@ -49,10 +57,18 @@ from core.services.attribution import (
     set_attribution,
 )
 from core.services.audit_log import AuditLogger
+from core.services.auth_providers import (
+    AuthProviderRegistry,
+    RepositoryScimDirectory,
+)
 from core.services.failure_classifier import FailureType
+from core.services.feedback import FeedbackService, FeedbackSettings
+from core.services.flagged_runs import FlaggedRunService
 from core.services.identity import (
     IdentityAuthError,
     IdentityResolver,
+    JwtVerifier,
+    Principal,
     ScimDirectory,
 )
 from core.services.operation_jobs import OperationJobsService
@@ -98,8 +114,10 @@ GUARDRAILS_CONFIG_PATH = CONFIG_DIR / "guardrails.yaml"
 PERSISTENCE_CONFIG_PATH = CONFIG_DIR / "persistence.yaml"
 TENANTS_CONFIG_PATH = CONFIG_DIR / "tenants.yaml"
 IDENTITY_CONFIG_PATH = CONFIG_DIR / "identity.yaml"
+AUTH_PROVIDERS_CONFIG_PATH = CONFIG_DIR / "auth_providers.yaml"
 ATTRIBUTION_CONFIG_PATH = CONFIG_DIR / "attribution.yaml"
 ACL_CONFIG_PATH = CONFIG_DIR / "acl.yaml"
+EVAL_DATASETS_CONFIG_PATH = CONFIG_DIR / "eval_datasets.yaml"
 
 # Endpoints that never require an API key (liveness/readiness + OpenAPI docs).
 _PUBLIC_PATHS = {"/health", "/ready", "/metrics", "/docs", "/redoc", "/openapi.json"}
@@ -113,6 +131,20 @@ def _load_config(config_path: Optional[Path], *, validate: bool = True) -> dict:
     compatibility with existing importers).
     """
     return load_config(config_path, validate=validate)
+
+
+def _load_auth_provider_config(config_path: Optional[Path]) -> dict:
+    """Load auth provider config without resolving secret references.
+
+    The registry persists only environment references; resolved values stay in
+    memory inside the built JWT verifier and are never written back to stores.
+    """
+    validate_startup_configs(config_path)
+    if config_path is None or not config_path.exists():
+        return {}
+    with open(config_path, "r") as handle:
+        loaded = yaml.safe_load(handle) or {}
+    return loaded if isinstance(loaded, dict) else {}
 
 
 def _validate_startup_configs(*paths: Optional[Path]) -> None:
@@ -183,6 +215,14 @@ class BatchQueryRequest(BaseModel):
         ge=1,
         description="Concurrency for parallel batches; capped by api.batch_max_workers.",
     )
+    rerank: Optional[bool] = Field(
+        None,
+        description="Override reranking.enabled for every query in this batch.",
+    )
+    flag_run: bool = Field(
+        False,
+        description="Persist metadata-only evidence for every query in this batch.",
+    )
 
 
 def _error_envelope(
@@ -251,8 +291,10 @@ def create_app(
     guardrails_config_path: Path = GUARDRAILS_CONFIG_PATH,
     tenants_config_path: Path = TENANTS_CONFIG_PATH,
     identity_config_path: Path = IDENTITY_CONFIG_PATH,
+    auth_providers_config_path: Path = AUTH_PROVIDERS_CONFIG_PATH,
     attribution_config_path: Path = ATTRIBUTION_CONFIG_PATH,
     acl_config_path: Path = ACL_CONFIG_PATH,
+    eval_datasets_config_path: Path = EVAL_DATASETS_CONFIG_PATH,
     persistence_config_path: Path = PERSISTENCE_CONFIG_PATH,
     pipeline_builder: Callable[..., RAGPipeline] = build_pipeline,
 ) -> FastAPI:
@@ -271,7 +313,16 @@ def create_app(
     max_batch_size = int(api_config.get("max_batch_size", 25))
     batch_max_workers = int(api_config.get("batch_max_workers", 4))
     approvals_page_size_max = int(api_config.get("approvals_page_size_max", 100))
+    approvals_bulk_max = int(api_config.get("approvals_bulk_max", 25))
+    audit_export_max_rows = int(api_config.get("audit_export_max_rows", 1000))
+    metrics_view_config = api_config.get("metrics") or {}
+    if not isinstance(metrics_view_config, dict):
+        metrics_view_config = {}
+    guardrail_history_config = api_config.get("guardrail_history") or {}
+    if not isinstance(guardrail_history_config, dict):
+        guardrail_history_config = {}
     rate_limit_settings = RateLimitSettings.from_config(api_config)
+    api_key_settings = ApiKeySettings.from_config(api_config)
 
     access_config = _load_config(access_control_config_path) or {}
     access_controller = AccessController.from_config(access_config)
@@ -279,10 +330,28 @@ def create_app(
     tenant_resolver = TenantResolver.from_config(_load_config(tenants_config_path) or {})
     # Identity (issue #49): OIDC bearer tokens + SCIM, off by default.
     scim_directory = ScimDirectory()
+    auth_providers_config = _load_auth_provider_config(auth_providers_config_path) or {}
+    auth_provider_registry = AuthProviderRegistry(auth_providers_config)
+    selected_provider = auth_provider_registry.resolve()
+    if auth_provider_registry.enabled and selected_provider is not None:
+        identity_config = auth_provider_registry.build_identity_config(
+            selected_provider["id"]
+        )
+    else:
+        identity_config = _load_config(identity_config_path) or {}
     identity_resolver = IdentityResolver.from_config(
-        _load_config(identity_config_path) or {},
+        identity_config,
         access=access_controller,
         directory=scim_directory,
+    )
+    identity_resolver_cache: Dict[str, IdentityResolver] = {}
+    deny_resolver = IdentityResolver(
+        enabled=True,
+        verifier=JwtVerifier(secret=uuid.uuid4().hex),
+        access=access_controller,
+        allow_api_keys=False,
+        allow_anonymous=False,
+        default_role="viewer",
     )
     # Attribution (issue #50): dimensions always present; per-user/cost-center
     # dimensions are opt-in via config/attribution.yaml.
@@ -317,6 +386,7 @@ def create_app(
             guardrails_config_path=guardrails_config_path,
             tenants_config_path=tenants_config_path,
             identity_config_path=identity_config_path,
+            auth_providers_config_path=auth_providers_config_path,
             attribution_config_path=attribution_config_path,
             acl_config_path=acl_config_path,
         )
@@ -351,12 +421,56 @@ def create_app(
         application.state.operations_list_limit_max = int(
             ops_cfg.get("list_limit_max", 500)
         )
+        application.state.redactor = None
         application.state.history = RunHistory(
             max_runs=int(api_config.get("history_max_runs", 1000)),
             max_traces=int(api_config.get("trace_store_max", 500)),
             observability_config_path=observability_config_path,
             store=_store,
+            max_window_seconds=float(
+                metrics_view_config.get("window_max_seconds", 604800)
+            ),
+            export_max_rows=int(metrics_view_config.get("export_max_rows", 1000)),
+            series_bucket_seconds=int(
+                metrics_view_config.get("series_bucket_seconds", 3600)
+            ),
+            series_max_points=int(metrics_view_config.get("series_max_points", 240)),
+            series_max_models=int(metrics_view_config.get("series_max_models", 50)),
+            max_decisions=int(guardrail_history_config.get("max_decisions", 1000)),
+            decision_page_size_max=int(
+                guardrail_history_config.get("page_size_max", 100)
+            ),
         )
+        application.state.redactor = application.state.history.redactor
+        try:
+            application.state.repositories = build_repositories(
+                config_path=str(persistence_config_path),
+                store=_store,
+                redactor=application.state.history.redactor,
+            )
+        except Exception:
+            application.state.repositories = None
+        repositories = getattr(application.state, "repositories", None)
+        application.state.flagged_runs = FlaggedRunService(
+            repositories.flagged_runs if repositories is not None else None
+        )
+        application.state.api_keys = TenantApiKeyService(
+            repositories.tenant_api_keys if repositories is not None else None,
+            api_key_settings,
+            access=access_controller,
+        )
+        if repositories is not None:
+            auth_provider_registry.repository = repositories.auth_providers
+            auth_provider_registry._load_persisted()
+            if auth_provider_registry.enabled:
+                persistent_directory = RepositoryScimDirectory(
+                    repositories.identity_users,
+                    repositories.identity_groups,
+                    repositories.auth_providers,
+                )
+                identity_resolver.directory = persistent_directory
+                for cached in identity_resolver_cache.values():
+                    cached.directory = persistent_directory
         from app.eval_trends import EvalTrendStore
         application.state.eval_trends = EvalTrendStore(
             max_entries=int(api_config.get("eval_trend_max_entries", 2000)),
@@ -375,6 +489,12 @@ def create_app(
             store=_exp_store,
             trend_store=application.state.eval_trends,
         )
+        application.state.dataset_runs = EvalDatasetService(
+            eval_datasets_config_path,
+            evaluation_service=application.state.evaluate,
+            store=_exp_store,
+            tenancy_enabled=bool(getattr(tenant_resolver, "enabled", False)),
+        )
         # Prometheus collector (issue #44): optional dependency; a no-op when
         # prometheus-client is not installed.
         application.state.telemetry = PrometheusCollector()
@@ -390,9 +510,33 @@ def create_app(
         application.state.audit = AuditLogger.from_config(
             audit_config, redactor=application.state.history.redactor, store=_audit_store
         )
-        application.state.persistence_stores = [
-            store for store in (_exp_store, _store, _audit_store) if store is not None
-        ]
+        application.state.admin = AdminService(
+            access_controller,
+            repositories=getattr(application.state, "repositories", None),
+            identity=identity_resolver,
+            tenancy=tenant_resolver,
+            audit=application.state.audit,
+            redactor=application.state.history.redactor,
+            superusers=access_config.get("superusers"),
+            organizations=access_config.get("organizations"),
+        )
+        application.state.feedback = FeedbackService(
+            getattr(repositories, "feedback", None),
+            settings=FeedbackSettings.from_config(api_config.get("feedback")),
+            redactor=application.state.history.redactor,
+        )
+        repository_stores = list(
+            getattr(getattr(application.state, "repositories", None), "stores", []) or []
+        )
+        application.state.persistence_stores = list(
+            dict.fromkeys(
+                [
+                    store
+                    for store in (_exp_store, _store, _audit_store, *repository_stores)
+                    if store is not None
+                ]
+            )
+        )
         audit_logger = application.state.audit
         audit_logger.record(
             "config", "startup", "success", details={"config_revision": 0}
@@ -410,6 +554,7 @@ def create_app(
                 "resilience_config_path": resilience_config_path,
                 "guardrails_config_path": guardrails_config_path,
                 "acl_config_path": acl_config_path,
+                "auth_providers_config_path": auth_providers_config_path,
             },
             allow_rebuild=allow_rebuild,
         )
@@ -418,6 +563,9 @@ def create_app(
             yield
         finally:
             application.state.ready = False
+            dataset_service = getattr(application.state, "dataset_runs", None)
+            if dataset_service is not None:
+                dataset_service.shutdown()
             evaluation_service = getattr(application.state, "evaluate", None)
             if evaluation_service is not None:
                 evaluation_service.shutdown()
@@ -443,12 +591,18 @@ def create_app(
     )
     application.state.tenants = tenant_resolver
     application.state.identity = identity_resolver
+    application.state.identity_config = identity_config
+    application.state.auth_providers = auth_provider_registry
     application.state.access = access_controller
     application.state.approvals_page_size_max = approvals_page_size_max
+    application.state.approvals_bulk_max = approvals_bulk_max
+    application.state.audit_export_max_rows = audit_export_max_rows
     application.state.rate_limit = rate_limit_settings
     application.state.rate_limiter = RateLimiter(rate_limit_settings)
 
-    def _path_capability(path: str) -> Optional[str]:
+    def _path_capability(
+        path: str, method: str = "GET"
+    ) -> Optional[Union[str, Tuple[str, ...]]]:
         """Map a request path to the capability required to access it (issue #29).
 
         Returns ``None`` for public/unmapped paths (no capability required).
@@ -459,15 +613,41 @@ def create_app(
             return "query"
         if path == "/v1/query:batch":
             return "batch"
-        if path == "/v1/evaluate":
+        if path == "/v1/evaluate" or path.startswith("/v1/eval/"):
             return "evaluate"
         if path == "/v1/experiments" or path.startswith("/v1/experiments/"):
             return "experiment"
+        if path == "/v1/operations:rebuild-and-run":
+            return "rebuild"
         if path == "/v1/operations" or path.startswith("/v1/operations/"):
             return "query"
         if path == "/v1/pipeline:rebuild":
             return "rebuild"
-        if path == "/v1/approvals" or path.startswith("/v1/approvals/"):
+        if path.startswith("/v1/admin/auth-providers"):
+            return ("rebuild", "auth_provider_manage")
+        if path.startswith("/v1/admin/tenants/") and "/api-keys" in path:
+            return ("rebuild", "api_key_manage")
+        if path == "/v1/admin/roles":
+            return "role_read" if method in ("GET", "HEAD") else "role_write"
+        if path == "/v1/admin/superusers":
+            return "role_read" if method in ("GET", "HEAD") else "global_superuser"
+        if path == "/v1/admin/organizations":
+            return "identity_read"
+        if path.startswith("/v1/admin/tenants/") and "/users/" in path and path.endswith("/roles"):
+            return "role_write"
+        if path.startswith("/v1/admin/tenants/") and "/users" in path:
+            return "identity_read" if method in ("GET", "HEAD") else "identity_write"
+        if path == "/v1/admin/users":
+            return "identity_read"
+        if path.startswith("/v1/admin/users/"):
+            return "identity_read" if method in ("GET", "HEAD") else "identity_write"
+        if path == "/v1/admin/tenants" or path.startswith("/v1/admin/tenants/"):
+            return "tenant_admin"
+        if (
+            path == "/v1/approvals"
+            or path.startswith("/v1/approvals/")
+            or path.startswith("/v1/approvals:")
+        ):
             return "approve"
         if path == "/v1/audit/purge":
             return "governance"
@@ -478,6 +658,8 @@ def create_app(
             "/v1/metrics",
             "/v1/attribution",
         ) or path.startswith("/v1/traces/"):
+            return "governance"
+        if path == "/v1/guardrails/decisions":
             return "governance"
         if path in (
             "/v1/access",
@@ -500,11 +682,35 @@ def create_app(
 
         provided_key = request.headers.get("X-API-Key")
         authorization = request.headers.get("Authorization")
+        tenant_header = request.headers.get("X-Tenant-ID")
+
+        def active_identity_resolver() -> IdentityResolver:
+            if not auth_provider_registry.enabled:
+                return identity_resolver
+            provider = auth_provider_registry.resolve(tenant=tenant_header)
+            if provider is None:
+                return deny_resolver
+            provider_id = str(provider.get("id") or "")
+            cached = identity_resolver_cache.get(provider_id)
+            if cached is not None:
+                return cached
+            resolver = auth_provider_registry.build_identity_resolver(
+                provider_id,
+                tenant=tenant_header,
+                access=access_controller,
+                directory=identity_resolver.directory,
+            )
+            if resolver is None:
+                return deny_resolver
+            identity_resolver_cache[provider_id] = resolver
+            return resolver
+
+        current_identity = active_identity_resolver()
 
         # SCIM provisioning (issue #49) uses a dedicated bearer token instead of
         # end-user identity. It is never public: disabled -> 404, bad token -> 401.
         if request.url.path.startswith(_SCIM_PREFIX):
-            if not identity_resolver.scim_enabled:
+            if not current_identity.scim_enabled:
                 return JSONResponse(
                     status_code=404,
                     content=_error_envelope(
@@ -515,7 +721,7 @@ def create_app(
                     ),
                     headers={"X-Request-ID": request_id},
                 )
-            if not identity_resolver.scim_authorized(authorization):
+            if not current_identity.scim_authorized(authorization):
                 return JSONResponse(
                     status_code=401,
                     content=_error_envelope(
@@ -531,9 +737,71 @@ def create_app(
             return response
 
         principal = None
-        if identity_resolver.enabled and request.url.path not in _PUBLIC_PATHS:
+        tenant_key_record: Dict[str, Any] | None = None
+        key_capabilities: list[str] | None = None
+        effective_identity_enabled = current_identity.enabled
+        bearer_present = bool(authorization and authorization.lower().startswith("bearer "))
+        api_key_service = getattr(application.state, "api_keys", None)
+        if (
+            not bearer_present
+            and provided_key
+            and request.url.path not in _PUBLIC_PATHS
+            and isinstance(api_key_service, TenantApiKeyService)
+            and api_key_service.enabled
+        ):
             try:
-                principal = identity_resolver.authenticate(authorization, provided_key)
+                tenant_key_record = api_key_service.authenticate(provided_key)
+            except ApiKeyError as exc:
+                return JSONResponse(
+                    status_code=401,
+                    content=_error_envelope(
+                        str(exc),
+                        FailureType.UNAUTHORIZED.value,
+                        list(exc.failure_tags),
+                        request_id,
+                    ),
+                    headers={"X-Request-ID": request_id},
+                )
+            if tenant_key_record is None and provided_key.startswith(
+                api_key_service.settings.key_prefix
+            ):
+                return JSONResponse(
+                    status_code=401,
+                    content=_error_envelope(
+                        "Unknown API key.",
+                        FailureType.UNAUTHORIZED.value,
+                        ["api_key_unknown"],
+                        request_id,
+                    ),
+                    headers={"X-Request-ID": request_id},
+                )
+            if tenant_key_record is not None:
+                key_role = api_key_service.role_for(tenant_key_record)
+                key_capabilities = api_key_service.capabilities_for(tenant_key_record)
+                principal = Principal(
+                    subject=f"api-key:{tenant_key_record.get('key_id')}",
+                    role=key_role,
+                    tenant=(
+                        str(tenant_key_record.get("tenant"))
+                        if tenant_key_record.get("tenant")
+                        else None
+                    ),
+                    workspace=tenant_key_record.get("workspace"),
+                    app=tenant_key_record.get("app"),
+                    auth_method="tenant_api_key",
+                )
+                effective_identity_enabled = True
+                request.state.api_key_id = tenant_key_record.get("key_id")
+
+        if tenant_key_record is not None and principal is not None:
+            request.state.principal = principal
+            request.state.subject = principal.subject
+            request.state.groups = []
+            role = principal.role
+            request.state.auth_method = "tenant_api_key"
+        elif current_identity.enabled and request.url.path not in _PUBLIC_PATHS:
+            try:
+                principal = current_identity.authenticate(authorization, provided_key)
             except IdentityAuthError as exc:
                 return JSONResponse(
                     status_code=401,
@@ -549,6 +817,9 @@ def create_app(
             request.state.subject = principal.subject if principal else None
             request.state.groups = list(principal.groups) if principal else []
             role = principal.role if principal else access_controller.default_role
+            request.state.auth_method = (
+                principal.auth_method if principal is not None else "anonymous"
+            )
         else:
             if (
                 require_api_key
@@ -567,11 +838,15 @@ def create_app(
                     headers={"X-Request-ID": request_id},
                 )
 
-            # RBAC / persona resolution (issue #29).
             role = access_controller.resolve_role(provided_key)
+            request.state.auth_method = "api_key" if provided_key else "anonymous"
 
         request.state.role = role
-        request.state.capabilities = access_controller.capabilities(role)
+        request.state.capabilities = (
+            list(key_capabilities)
+            if key_capabilities is not None
+            else access_controller.capabilities(role)
+        )
         request.state.top_k_max = access_controller.top_k_max(role)
         request.state.allowed_models = access_controller.allowed_models(role)
 
@@ -580,14 +855,13 @@ def create_app(
         # contradicting X-Tenant-ID is rejected unless the role or key is
         # explicitly allowlisted by tenants.header_override. Identity-disabled
         # deployments keep the legacy trusted-gateway ordering.
-        tenant_header = request.headers.get("X-Tenant-ID")
         try:
             tenant = tenant_resolver.resolve(
                 tenant_header=tenant_header,
                 api_key=provided_key,
                 principal_tenant=principal.tenant if principal is not None else None,
                 principal_role=role if principal is not None else None,
-                identity_enabled=identity_resolver.enabled,
+                identity_enabled=effective_identity_enabled,
             )
         except UnknownTenantError as exc:
             return JSONResponse(
@@ -630,8 +904,14 @@ def create_app(
         tenancy_on = bool(getattr(tenant_resolver, "enabled", False))
         attribution = attribution_settings.build(
             tenant=tenant.id if tenancy_on else None,
-            workspace=tenant.workspace if tenancy_on else None,
-            app=tenant.app if tenancy_on else None,
+            workspace=(
+                (tenant.workspace if tenancy_on else None)
+                or (principal.workspace if principal is not None else None)
+            ),
+            app=(
+                (tenant.app if tenancy_on else None)
+                or (principal.app if principal is not None else None)
+            ),
             user=principal.subject if principal is not None else None,
             cost_center=(
                 (tenant.cost_center if tenancy_on else None)
@@ -640,19 +920,25 @@ def create_app(
         )
         request.state.attribution = attribution
         request.state.subject = principal.subject if principal else None
+        request.state.workspace = principal.workspace if principal else None
+        request.state.app = principal.app if principal else None
+        request.state.identity_enabled = effective_identity_enabled
 
-        required = _path_capability(request.url.path)
-        if required is not None and not access_controller.has_capability(role, required):
-            return JSONResponse(
-                status_code=403,
-                content=_error_envelope(
-                    f"Role '{role}' is not permitted to perform '{required}'.",
-                    FailureType.FORBIDDEN.value,
-                    [f"forbidden_{required}"],
-                    request_id,
-                ),
-                headers={"X-Request-ID": request_id},
-            )
+        required = _path_capability(request.url.path, request.method)
+        effective_capabilities = list(getattr(request.state, "capabilities", []))
+        if required is not None:
+            needed = (required,) if isinstance(required, str) else required
+            if not any(capability in effective_capabilities for capability in needed):
+                return JSONResponse(
+                    status_code=403,
+                    content=_error_envelope(
+                        f"Role '{role}' is not permitted to perform '{needed[0]}'.",
+                        FailureType.FORBIDDEN.value,
+                        [f"forbidden_{needed[0]}"],
+                        request_id,
+                    ),
+                    headers={"X-Request-ID": request_id},
+                )
 
         effective_scope, rate_key = resolve_rate_key(
             rate_limit_settings.scope,
@@ -713,6 +999,9 @@ def create_app(
         block - because "personal data left the system" is exactly the kind of
         event an auditor looks for. Only the **class** and a **count** are
         stored; the matched value never reaches the audit trail.
+
+        Per-request rerank overrides and flagged runs (issue #310) are recorded
+        as redacted review/control events. Only override/flag metadata is stored.
         """
         audit = getattr(request.app.state, "audit", None)
         if audit is None or not getattr(audit, "enabled", False):
@@ -721,6 +1010,23 @@ def create_app(
         _record_pii_audit(
             audit, request_id, result, tenant=tenant, attribution=attribution
         )
+
+        rerank_override = result.get("rerank_override")
+        flagged = bool(result.get("flagged", False))
+        if rerank_override not in (None, "auto") or flagged:
+            audit.record(
+                "run_review",
+                "flag_run" if flagged else "rerank_override",
+                "flagged" if flagged else "applied",
+                details={
+                    "rerank_override": rerank_override or "auto",
+                    "rerank_applied": bool(result.get("rerank_applied", False)),
+                    "flagged": flagged,
+                },
+                request_id=request_id,
+                tenant=tenant,
+                attribution=attribution,
+            )
 
         failure_type = result.get("failure_type")
         failure_tags = list(result.get("failure_tags") or [])
@@ -735,6 +1041,8 @@ def create_app(
                 "failure_type": failure_type,
                 "failure_tags": failure_tags,
                 "cost_usd": float(cost.get("estimated_cost_usd") or 0.0),
+                "rerank_applied": bool(result.get("rerank_applied", False)),
+                "flagged": flagged,
             },
             request_id=request_id,
             tenant=tenant,
@@ -753,13 +1061,21 @@ def create_app(
         """
         request_id = request_id or getattr(request.state, "request_id", None) or str(uuid.uuid4())
         pipeline = getattr(request.app.state, "pipeline", None)
+        rerank_override = (
+            "auto" if payload.rerank is None else ("on" if payload.rerank else "off")
+        )
         if pipeline is None:
-            return (
-                _error_envelope(
-                    "Pipeline is not ready.", FailureType.NOT_READY.value, [], request_id
-                ),
-                503,
+            envelope = _error_envelope(
+                "Pipeline is not ready.", FailureType.NOT_READY.value, [], request_id
             )
+            envelope.update(
+                {
+                    "rerank_override": rerank_override,
+                    "rerank_applied": False,
+                    "flagged": bool(payload.flag_run),
+                }
+            )
+            return envelope, 503
         # RBAC persona cap: clamp retrieval depth to the role's top_k_max (#29).
         role_top_k_max = getattr(request.state, "top_k_max", None)
         tenant = getattr(request.state, "tenant", None)
@@ -799,8 +1115,28 @@ def create_app(
                         "workspace": getattr(tenant, "workspace", None),
                         "app": getattr(tenant, "app", None),
                         "attribution": attribution.dimensions(),
+                        "rerank_override": rerank_override,
+                        "rerank_applied": False,
+                        "flagged": bool(payload.flag_run),
                     }
                 )
+                flagged_runs = getattr(request.app.state, "flagged_runs", None)
+                if payload.flag_run and flagged_runs is not None:
+                    try:
+                        flagged_runs.record(
+                            request_id=request_id,
+                            query=payload.query,
+                            result=envelope,
+                            tenant=tenant_id,
+                            owner=operation_owner(request),
+                            workspace=getattr(tenant, "workspace", None)
+                            if tenancy_enabled
+                            else None,
+                            app=getattr(tenant, "app", None) if tenancy_enabled else None,
+                            rerank_override=payload.rerank,
+                        )
+                    except Exception:
+                        pass
                 _record_query_audit(
                     request,
                     request_id,
@@ -833,18 +1169,54 @@ def create_app(
                     "groups": list(getattr(request.state, "groups", None) or []),
                 }
             )
+        run_kwargs = dict(pipeline_kwargs)
+        try:
+            import inspect
+
+            run_params = inspect.signature(pipeline.run).parameters
+            if payload.rerank is not None and (
+                "rerank" in run_params
+                or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in run_params.values())
+            ):
+                run_kwargs["rerank"] = payload.rerank
+        except (TypeError, ValueError):  # pragma: no cover - legacy callables
+            pass
         try:
             result = pipeline.run(
                 payload.query,
                 top_k=effective_top_k,
                 raise_on_failure=False,
                 request_id=request_id,
-                **pipeline_kwargs,
+                **run_kwargs,
             )
         except Exception as exc:  # pragma: no cover - defensive
             envelope = _error_envelope(
                 str(exc), FailureType.UNKNOWN_FAILURE.value, [], request_id
             )
+            envelope.update(
+                {
+                    "rerank_override": rerank_override,
+                    "rerank_applied": False,
+                    "flagged": bool(payload.flag_run),
+                }
+            )
+            flagged_runs = getattr(request.app.state, "flagged_runs", None)
+            if payload.flag_run and flagged_runs is not None:
+                try:
+                    flagged_runs.record(
+                        request_id=request_id,
+                        query=payload.query,
+                        result=envelope,
+                        tenant=tenant_id,
+                        owner=operation_owner(request),
+                        workspace=getattr(tenant, "workspace", None)
+                        if tenancy_enabled
+                        else None,
+                        app=getattr(tenant, "app", None) if tenancy_enabled else None,
+                        rerank_override=payload.rerank,
+                    )
+                except Exception:
+                    pass
             if history is not None:
                 history.record(
                     request_id,
@@ -880,6 +1252,10 @@ def create_app(
         if telemetry is not None:
             telemetry.record(result)
 
+        # Ensure flagged runs are visible to the audit/evidence trail (#311):
+        # the pipeline always returns ``flagged=False`` mid-run, so reflect the
+        # caller's flag before recording the audit decision.
+        result["flagged"] = bool(payload.flag_run)
         _record_query_audit(
             request,
             request_id,
@@ -888,10 +1264,29 @@ def create_app(
             attribution=attribution.dimensions(),
         )
 
+        flagged_runs = getattr(request.app.state, "flagged_runs", None)
+        if payload.flag_run and flagged_runs is not None:
+            try:
+                flagged_runs.record(
+                    request_id=request_id,
+                    query=payload.query,
+                    result=result,
+                    tenant=tenant_id,
+                    owner=operation_owner(request),
+                    workspace=getattr(tenant, "workspace", None) if tenancy_enabled else None,
+                    app=getattr(tenant, "app", None) if tenancy_enabled else None,
+                    rerank_override=payload.rerank,
+                )
+            except Exception:
+                pass
+
         payload_dict = dict(result)
         payload_dict.setdefault("error", None)
         payload_dict.setdefault("failure_type", None)
+        payload_dict.setdefault("rerank_applied", False)
+        payload_dict.setdefault("flagged", False)
         payload_dict["request_id"] = request_id
+        payload_dict["flagged"] = bool(payload.flag_run)
         if not payload.include_trace:
             payload_dict.pop("observability", None)
 
@@ -929,7 +1324,7 @@ def create_app(
         return AccessResponse(
             enabled=access_controller.enabled,
             role=info["role"],
-            capabilities=info["capabilities"],
+            capabilities=getattr(request.state, "capabilities", info["capabilities"]),
             top_k_max=info["top_k_max"],
             allowed_models=info["allowed_models"],
         tenant=(
@@ -937,9 +1332,12 @@ def create_app(
             if tenant is not None
             else None
         ),
-        identity_enabled=identity_resolver.enabled,
+        identity_enabled=getattr(request.state, "identity_enabled", identity_resolver.enabled),
+        auth_method=getattr(request.state, "auth_method", "anonymous"),
         subject=getattr(request.state, "subject", None),
         groups=getattr(request.state, "groups", []),
+        workspace=getattr(request.state, "workspace", None),
+        app=getattr(request.state, "app", None),
         request_id=getattr(request.state, "request_id", None),
     )
 
@@ -965,7 +1363,7 @@ def create_app(
     @application.get("/v1/admin/tenants", response_model=AdminTenantListResponse)
     def admin_tenants_list(request: Request):
         role = getattr(request.state, "role", access_controller.default_role)
-        if not access_controller.has_capability(role, "admin") and not access_controller.has_capability(role, "rebuild"):
+        if not access_controller.has_capability(role, "tenant_admin") and not access_controller.has_capability(role, "rebuild"):
             return JSONResponse(
                 status_code=403,
                 content=_error_envelope(
@@ -988,39 +1386,10 @@ def create_app(
             request_id=getattr(request.state, "request_id", None),
         )
 
-    @application.post("/v1/admin/tenants/{tenant_id}", response_model=AdminTenantListResponse)
-    def admin_tenants_update(tenant_id: str, payload: TenantUpdateRequest, request: Request):
-        role = getattr(request.state, "role", access_controller.default_role)
-        if not access_controller.has_capability(role, "admin") and not access_controller.has_capability(role, "rebuild"):
-            return JSONResponse(
-                status_code=403,
-                content=_error_envelope(
-                    error="admin capability required",
-                    failure_type=FailureType.UNKNOWN_FAILURE.value,
-                    failure_tags=["forbidden", "admin_required"],
-                    request_id=getattr(request.state, "request_id", str(uuid.uuid4())),
-                ),
-            )
-        redactor = getattr(request.app.state, "redactor", None)
-        updated = []
-        for item in tenant_resolver.describe_all():
-            t = dict(item)
-            if t.get("id") == tenant_id:
-                data = payload.model_dump(exclude_none=True)
-                t.update(data)
-            if redactor is not None:
-                t = redactor.redact_obj(t)
-            updated.append(t)
-        return AdminTenantListResponse(
-            enabled=tenant_resolver.enabled,
-            tenants=updated,
-            request_id=getattr(request.state, "request_id", None),
-        )
-
     @application.get("/v1/admin/users", response_model=AdminUserListResponse)
     def admin_users_list(request: Request):
         role = getattr(request.state, "role", access_controller.default_role)
-        if not access_controller.has_capability(role, "admin") and not access_controller.has_capability(role, "rebuild"):
+        if not access_controller.has_capability(role, "identity_read") and not access_controller.has_capability(role, "rebuild"):
             return JSONResponse(
                 status_code=403,
                 content=_error_envelope(
@@ -1055,10 +1424,16 @@ def create_app(
     def ready(request: Request):
         pipeline = getattr(request.app.state, "pipeline", None)
         if getattr(request.app.state, "ready", False) and pipeline is not None:
+            repositories = getattr(request.app.state, "repositories", None)
             return {
                 "status": "ready",
                 "config_revision": int(getattr(request.app.state, "config_revision", 0)),
                 "components": describe_pipeline(pipeline),
+                "repositories": (
+                    repositories.health()
+                    if repositories is not None
+                    else {"status": "unavailable"}
+                ),
             }
         return JSONResponse(
             status_code=503,
@@ -1111,7 +1486,11 @@ def create_app(
 
             def _run_one(index: int, query: str):
                 item_request = QueryRequest(
-                    query=query, top_k=payload.top_k, include_trace=payload.include_trace
+                    query=query,
+                    top_k=payload.top_k,
+                    include_trace=payload.include_trace,
+                    rerank=payload.rerank,
+                    flag_run=payload.flag_run,
                 )
                 return _execute_query(
                     request, item_request, f"{base_request_id}-{index}"
@@ -1126,7 +1505,11 @@ def create_app(
         else:
             for index, query in enumerate(payload.queries):
                 item_request = QueryRequest(
-                    query=query, top_k=payload.top_k, include_trace=payload.include_trace
+                    query=query,
+                    top_k=payload.top_k,
+                    include_trace=payload.include_trace,
+                    rerank=payload.rerank,
+                    flag_run=payload.flag_run,
                 )
                 body, _status = _execute_query(
                     request, item_request, f"{base_request_id}-{index}"
@@ -1230,6 +1613,8 @@ def create_app(
         return GuardrailsResponse(**service.list_guardrails())
 
     register_evaluation_routes(application, _error_envelope)
+    register_dataset_routes(application, _error_envelope)
+    register_feedback_routes(application, _error_envelope)
     register_whatif_routes(application, _error_envelope)
 
     def _record_operation_completion(request: Request, final: dict) -> None:
@@ -1280,6 +1665,9 @@ def create_app(
     register_ops_routes(application, _error_envelope)
     register_audit_routes(application, _error_envelope)
     register_approval_routes(application, _error_envelope)
+    register_auth_provider_routes(application, _error_envelope)
+    register_api_key_routes(application, _error_envelope)
+    register_admin_routes(application, _error_envelope)
     register_scim_routes(application, _error_envelope)
 
     return application

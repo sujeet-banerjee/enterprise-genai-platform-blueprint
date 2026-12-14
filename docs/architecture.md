@@ -499,9 +499,11 @@ This is what makes the "add a component, change config, done" workflow possible.
 | `access_control.enabled` | composition root → `AccessController` | Enables RBAC/persona enforcement (roadmap #29; default off) |
 | `access_control.roles.<role>` | `AccessController` | Per-role capabilities + `top_k_max` / `allowed_models` caps |
 | `access_control.api_keys` | `AccessController` | API-key → role mapping |
+| `access_control.superusers` | `AdminService` | Global superuser subjects (issue #301); env `GENAI_SUPERUSERS` adds to the seeded set; the last one cannot be removed |
+| `access_control.organizations` | `AdminService` | Organization id/name/member tenants for org-scoped admin (issue #301) |
 | `tenants.enabled` | composition root → `TenantResolver` | Enables tenant/workspace isolation (roadmap #48; default off ⇒ implicit `default`) |
 | `tenants.default_tenant` | `TenantResolver` | Tenant assumed when no `X-Tenant-ID` header / key mapping applies |
-| `tenants.tenants.<id>` | `TenantResolver` | Workspace/app identity + `cost_center` + per-tenant `budget_cap_usd`, `top_k_max`, `allowed_models`, `overrides` |
+| `tenants.tenants.<id>` | `TenantResolver` | Workspace/app identity + `organization_id` + `cost_center` + per-tenant `budget_cap_usd`, `top_k_max`, `allowed_models`, `overrides` |
 | `tenants.api_keys` | `TenantResolver` | API-key → tenant mapping (binds service accounts when identity is enabled) |
 | `tenants.header_override.roles` / `.api_keys` | `TenantResolver` | Principals allowed to select a different tenant via `X-Tenant-ID`; empty ⇒ no cross-tenant selection (#223) |
 | `identity.enabled` | `IdentityResolver` | Enables OIDC bearer auth + SCIM (roadmap #49; default off ⇒ API-key stub) |
@@ -510,6 +512,10 @@ This is what makes the "add a component, change config, done" workflow possible.
 | `identity.tenant_claim` | `TenantResolver` | Tenant fallback when no `X-Tenant-ID` header |
 | `identity.cost_center_claim` | `IdentityResolver` | Claim carrying the caller's cost center for attribution (roadmap #50) |
 | `identity.scim.tokens` | SCIM middleware | Dedicated provisioning bearer tokens (env-referenced) |
+| `auth_providers.enabled` / `default_provider` | composition root → `AuthProviderRegistry` | Multi-provider identity registry (issue #299; default off ⇒ legacy `identity.yaml`) |
+| `auth_providers.presets` / `providers.<id>` | `AuthProviderRegistry` | Built-in/custom preset merge, tenant scope and deterministic `priority` selection |
+| `auth_providers.providers.<id>.claims` / `group_role_map` | `IdentityResolver` | Nested claim paths (`real_access.roles`) mapped to RBAC roles and attribution dimensions |
+| `auth_providers.providers.<id>.secret` / `.scim.tokens` | `JwtVerifier` / `RepositoryScimDirectory` | Env-only references; literal secrets rejected, aliases persisted, display redacted |
 | `attribution.enabled` | composition root -> `AttributionSettings` | Per-user / cost-center attribution in telemetry (roadmap #50; default off -> privacy-preserving `default`) |
 | `attribution.include_user` / `include_cost_center` | `AttributionSettings` | Independently gate the personal dimensions even when enabled |
 | `attribution.default_dimension` | `AttributionSettings` | Placeholder for an absent dimension (default `default`) |
@@ -552,6 +558,38 @@ effect on the next request (deactivated users are rejected). Direct SAML SP is
 intentionally unsupported - terminate SAML at an OIDC bridge. Tokens are never
 logged; the redactor scrubs `authorization`/`bearer` values and the effective
 config view strips identity secrets.
+
+**Identity provider registry (issue #299).** `config/auth_providers.yaml` adds a
+config-driven registry beside `config/identity.yaml`. Each provider declares a
+type (`oidc`, `scim`, `saml_bridge`), optional preset, tenant scope, priority and
+claim mapping; selection is deterministic by priority then provider id. The API
+middleware caches one `IdentityResolver` per resolved provider and denies
+requests when no provider matches (API keys are not an implicit fallback).
+Direct `type: saml` is rejected; SAML must terminate at an OIDC bridge.
+`GET/PATCH/DELETE /v1/admin/auth-providers*` manage definitions behind the
+`rebuild`/`admin` capability, and validation can be exercised with
+`POST /v1/admin/auth-providers/{provider_id}:test`. Secrets are stored as env
+aliases in the typed repository, never in plaintext or in API responses.
+
+**Admin RBAC (issue #301).** `core/services/admin.py::AdminService` backs the
+`/v1/admin/roles`, `/v1/admin/tenants/{tenant_id}/users`,
+`/v1/admin/superusers` and `/v1/admin/organizations` surface. Reserved
+hierarchy roles (`global_superuser`, `org_admin`, `tenant_admin`, `operator`,
+`viewer`) are immutable through the API; only custom roles can be created,
+patched or deleted. Role assignment is refused when the role outranks the actor
+or contains a capability the actor does not hold (`forbidden_role_escalation`,
+`forbidden_capability_grant`), tenant admins cannot cross tenants and org
+admins cannot cross organizations. `GET /v1/admin/roles` shows configured
+custom-role capabilities even while RBAC is disabled; access checks still use
+the disabled-mode all-capabilities behavior. Users, roles, superusers and
+organizations persist through the typed repository layer when
+`repositories.enabled` is set; role/user/superuser mutations emit redacted
+`admin` audit events. The shipped `admin` role carries the admin capabilities
+and `global_superuser`; `global_superuser` from `access_control.superusers` (or
+`GENAI_SUPERUSERS`) bypasses capability checks and is the only role allowed to
+merge the SCIM directory projection into the tenant user list or mutate the
+global SCIM directory; tenant admins manage tenant-local records without
+changing the shared directory.
 
 **Request attribution (roadmap #50).** `config/attribution.yaml` drives
 `core/services/attribution.py`. The API middleware resolves one
@@ -601,7 +639,12 @@ distributed/global quotas.
 `app/operations_api.py`. `POST /v1/operations/query` returns an operation id equal to the
 `request_id` immediately and runs the existing `_execute_query` path in a bounded thread
 pool; `GET /v1/operations/{id}` and `GET /v1/operations` expose coarse status, stage,
-timestamps and results. Active operations are capped by `max_operations` (a full queue
+timestamps and results. The list endpoint also supports `kind`, `owner`, `tenant`,
+`created_after`, deterministic `sort_by`/`order`, bounded `page`/`page_size` and
+`total`/`has_more` (#298). `POST /v1/operations/{id}:cancel` only cancels queued query
+operations, and `GET /v1/operations/{id}:events` returns a bounded metadata-only
+timeline (queued/running/terminal) with no raw query text, results or errors. Active
+operations are capped by `max_operations` (a full queue
 returns `429 rate_limited/operation_queue_full`), recent entries are bounded by
 `recent_window_seconds`, and `store_ttl_seconds` applies when a `BaseStore` is configured.
 Ownership is the authenticated subject when identity is enabled, otherwise a
@@ -610,6 +653,19 @@ tenant-qualified `X-Client-Session` possession token; `mine=false` requires the
 projected into the same listing, so the console can show one in-flight panel (#280). Raw
 query payloads are never persisted in operation records; completion reuses the normal
 history/telemetry/audit path instead of double-counting it.
+
+**Typed repositories (issue #297).** The `repositories:` block in
+`config/persistence.yaml` drives `core/repositories/` on top of `BaseStore`. It adds
+versioned JSON envelopes (`key`, `id`, `namespace`, timestamps, tenant/org/owner/workspace/app,
+TTL, redacted data/metadata), canonical namespace/key conventions for operations,
+experiments, trends, runs, traces, approvals, identity, RBAC, tenants and superusers, and
+typed CRUD/list/health operations with tenant/owner predicates, deterministic sort,
+bounded pagination and store-authoritative writes. The shipped `enabled: false` / `mode: shared`
+settings preserve existing memory-store behaviour; `mode: namespaced` gives each repository a
+separate in-memory store, while SQLite/Postgres share one durable store with key prefixes.
+Redaction is reused from run history, backups retain full keys in values, and `/ready` reports
+repository health. This is a storage foundation; it does not yet rewire every service to the
+repositories.
 
 **Ingestion connectors (roadmap H, #115-#117).** `config/ingestion.yaml` drives
 `ConnectorRegistry` and `IngestionService` (disabled by default). Providers are

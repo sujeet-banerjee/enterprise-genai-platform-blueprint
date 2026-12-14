@@ -126,6 +126,8 @@ Issues are tracked in GitHub; see [capability-status.md](capability-status.md) f
   SCIM for provisioning; map IdP groups → RBAC roles; service accounts + scoped API keys.
   *Landed (#49):* `config/identity.yaml` + `JwtVerifier`/`IdentityResolver`, group→role
   mapping, SCIM 2.0 users/groups feeding roles, service-account keys; SAML via OIDC bridge.
+  *Landed (#299/#300):* multi-provider `config/auth_providers.yaml` registry plus
+  opt-in per-tenant API keys with HMAC digests, rotation/revocation and tenant binding.
 - **A3. Attribution pipeline** — propagate `tenant/app/user/cost-center` via request context
   into every trace, audit event, and metric from call one (the InfoQ "team dimension" rule).
   *Landed (#50):* `config/attribution.yaml` + `AttributionContext` (sanitised, bounded
@@ -334,7 +336,7 @@ evidence export.
 assignment, quota views, per-tenant config editing (write path — the current UI is read-only by
 design; this is the deliberate upgrade, gated by approval/GitOps).
 **Landed (#57, PR #106):** `GET /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}` and
-`GET /v1/admin/users` plus the capability-gated console **Admin** screen (tenant policy view/
+`GET /v1/admin/users`, `GET/PATCH /v1/admin/users/{user_id}` plus the capability-gated console **Admin** screen (tenant policy view/
 update and identity directory).
 
 **F6. Real-time & collaboration** — live streaming answers, shared saved queries/dashboards,

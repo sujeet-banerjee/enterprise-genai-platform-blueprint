@@ -133,7 +133,7 @@ def test_landing_skips_screens_the_role_cannot_open():
 def test_grouped_screens_filters_viewer_role():
     groups = grouped_screens(_screen_names(), VIEWER)
     labels = [group.label for group in groups]
-    assert labels == ["Start here", "Governance & security", "Reference"]
+    assert labels == ["Start here", "Experiment", "Governance & security", "Reference"]
     shown = [screen for group in groups for screen in group.screens]
     assert "Query Studio" in shown
     assert "Guardrails" in shown
@@ -197,7 +197,7 @@ def test_app_wires_role_navigation_and_checklist():
         "landing_screen(",
         "grouped_screens(",
         "quick_actions_for(",
-        "checklist_status(",
+        "wireframe_checklist_card(",
         "_render_get_started(",
         "Get started",
         "st.session_state.active_screen",

@@ -1,16 +1,14 @@
 # UX & API Architecture — Fronting UI Plan
 
-> **Status: DELIVERED (reconciled 2026-11-15).** The API surface, Streamlit console and
+> **Status: DELIVERED (reconciled 2026-12-08).** The API surface, Streamlit console and
 > UX polish workstream M (#130-#136, #145) described here have shipped; §7 is a delivery
-> record rather than a proposal. The next UX tranche (#151-#158) is partly delivered
-> (#151 workspace/deep links, #152 background evaluation jobs, #153 Dataset Studio,
-> #163 HITL Approvals console, #164 queue operations/SLA/safe export, #155 command
-> palette/WCAG 2.2 AA, #156 responsive layout/density/themes, #157 role journeys/demo mode);
-> the remaining item (#158 collaboration/feedback) and the
-> forward-looking roadmap (multi-region/DR operations,
-> eval expansion, golden paths, product UI) live in
-> [enterprise-roadmap.md](enterprise-roadmap.md). Bulk queue operations are UI-only until
-> backend #175 lands pagination/filter/tenant-scoped approval APIs.
+> record rather than a proposal. The UX tranche (#151-#158, #163/#164), admin console
+> (#304) and wireframe implementations (#324-#340) are implemented on the
+> `ui/wireframes-240-256` integration branch; visible verification and the maintainer
+> final-merge approval remain tracked in #308. The forward-looking roadmap
+> (multi-region/DR operations, eval expansion, golden paths, product UI) lives in
+> [enterprise-roadmap.md](enterprise-roadmap.md). Approval pagination/filter/tenant-scoped
+> queue APIs (#175/#314) are delivered and consumed by the console (#376).
 
 ## 1. Purpose
 
@@ -55,7 +53,7 @@ non-trivial consumer and living proof that the contract is sufficient.
 
 ## 4. Current state (shipped)
 
-- **HTTP surface** — 35 application routes (see §5) plus the generated `/docs`,
+- **HTTP surface** — 72 application routes (see §5) plus the generated `/docs`,
   `/redoc` and `/openapi.json`, all with typed response models where the payload is
   structured (`app/schemas.py`). Cross-cutting: `/v1` prefix, error
   envelope, `X-Request-ID` echo, optional config-driven API-key stub
@@ -70,17 +68,37 @@ non-trivial consumer and living proof that the contract is sufficient.
 - **Query** — `POST /v1/query` (+ legacy `/query`) and `POST /v1/query:batch`
   (sequential or bounded parallel; per-item envelopes with their own `request_id`,
   cost and latency; one query failing never aborts the batch; `api.max_batch_size`).
+  Requests may set `rerank` (`true`/`false`/omitted auto honors `reranking.enabled`)
+  and `flag_run` (`true` persists metadata-only evidence keyed by tenant/owner/request_id;
+  no raw query/docs/tokens are stored). Responses include `rerank_applied` and `flagged`.
 - **Async operations (issue #279)** — `POST /v1/operations/query` returns an
   immediate operation id/request_id and executes in a bounded background worker;
   `GET /v1/operations/{op_id}` polls coarse status/progress; `GET /v1/operations`
   lists in-progress and recent completed operations and includes experiments in
-  a unified view. Operations are owner+tenant scoped (identity subject when
+  a unified view. Server-side `kind`, `owner`, `tenant`, `created_after`,
+  deterministic `sort_by`/`order`, `page`/`page_size` and `total`/`has_more`
+  support bounded queues (#298). `POST /v1/operations/{op_id}:cancel` cancels
+  only queued query operations; `GET /v1/operations/{op_id}:events` returns a
+  bounded, metadata-only lifecycle timeline with no query text, results or raw
+  errors. Operations are owner+tenant scoped (identity subject when
   present, else a tenant-qualified `X-Client-Session` possession token);
   `mine=false` requires the `governance` capability, and a full bounded queue
   returns `429 rate_limited/operation_queue_full`. `BaseStore` persistence is
   honored when configured, with `store_ttl_seconds`; raw query payloads are not
   persisted. Completion reuses run history/telemetry/audit/cost without
   double-counting. Sync query endpoints remain unchanged.
+- **Rebuild-and-run (issue #317)** — `POST /v1/operations:rebuild-and-run` swaps
+  to a rebuilt pipeline (same overrides and governance opt-in as
+  `POST /v1/pipeline:rebuild`) and then runs one query, tracked as a single async
+  operation (`kind=rebuild_and_run`). `api.allow_rebuild=false` returns an
+  immediate `403 rebuild_disabled`, and governance overrides without
+  `allow_governance_override=true` return `400
+  governance_override_requires_opt_in`. The worker reports deterministic stage
+  progress (`config_validate` 5% → `config_write` 10% → `component_build` 50% →
+  `pipeline_swap` 60% → `query` 100%) via `progress` and `:events`; a failed
+  candidate build happens before the swap, so the live pipeline keeps serving.
+  The result carries `config_revision`, the component summary and the redacted
+  query envelope; raw query text is never stored in operation state.
 - **Evaluation & experiments** — `POST /v1/evaluate` (active or named evaluator;
   auto-retrieves through the live pipeline when docs are omitted; ground truth is
   used only when the evaluator advertises `supports_ground_truth`), `POST
@@ -103,21 +121,33 @@ non-trivial consumer and living proof that the contract is sufficient.
   routing (#55).
 - **Persistence** — `config/persistence.yaml` selects a `BaseStore` backend for run
   history, traces, experiments and audit: `memory` (default), `sqlite` or
-  `postgres` (#56); disabled by default so in-memory behaviour is unchanged.
-- **Tenancy & admin** — `config/tenants.yaml` and `config/identity.yaml` resolve the
-  tenant/workspace/app and IdP identity; `GET /v1/admin/tenants`,
-  `POST /v1/admin/tenants/{tenant_id}` and `GET /v1/admin/users` expose the
-  capability-gated read/update surface used by the console **Admin** screen (#57).
+  `postgres` (#56), plus an optional typed repository layer (#297) with versioned
+  envelopes, tenant/owner predicates, TTL and bounded pagination. `/ready` reports
+  repository health; the shipped settings preserve in-memory behaviour.
+- **Tenancy & admin** — `config/tenants.yaml`, `config/identity.yaml` and the
+  `config/auth_providers.yaml` registry (#299) resolve the tenant/workspace/app and
+  IdP identity across multiple OIDC/SCIM/SAML-bridge providers; `GET
+  /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}`, `GET /v1/admin/users` and
+  `GET/PATCH /v1/admin/users/{user_id}` expose the capability-gated read/update surface used by the console **Admin** screen
+  (#57). The #301 admin RBAC surface adds organization/tenant-scoped role CRUD,
+  tenant user lifecycle, superuser management and organization listing, with
+  reserved-role, capability-escalation and last-superuser guards; the shipped
+  `admin` role carries `tenant_admin`, `role_read`, `role_write`, `identity_read`,
+  `identity_write` and `global_superuser`. `/v1/admin/auth-providers*` manages
+  provider config with env-only secrets.
+  `api.api_keys` in `config/api.yaml` opts into per-tenant `X-API-Key` credentials (#300):
+  only an HMAC digest and visible prefix are persisted, and the admin lifecycle endpoints
+  never echo raw secrets after creation.
 - **Guardrails** — input/output chains built from `config/guardrails.yaml`
   (`injection`, `pii`, `deny_list`, `schema_validator`, plus profiles); blocks return
   **403** with the failure taxonomy, decisions appear in results/traces/metrics/audit.
-- **Config & secrets** — 15 YAML files with strict Pydantic schemas, `${VAR}` /
+- **Config & secrets** — 23 YAML files with strict Pydantic schemas, `${VAR}` /
   `env:` secret resolution at load time, and fail-fast startup validation; the same
   checks run in CI via `python -m app.config_validate`.
 - **Implementations behind the contract** — registries/factories for models,
   embedders, retrievers (vector, FAISS, hybrid, knowledge-graph), rerankers,
   evaluators, chunkers, query expanders and guardrails, all selected by config.
-- **Console** — 12 screens (§6) in a role-aware grouped navigation, a dependency-free
+- **Console** — 13 screens (§6) in a role-aware grouped navigation, a dependency-free
   17-step tour, a capability-filtered Get started checklist, role journeys with a safe
   local demo mode (#157), a persistent URL-backed workspace with saved views/runs and
   redacted export/import (#151), and a client that wraps every documented endpoint
@@ -130,11 +160,14 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 
 | # | Method & path | Group | Notes |
 |---|---|---|---|
-| 1 | `POST /v1/query` | Core | `RAGPipeline.run`; `top_k`, `include_trace`, optional `documents` |
-| 2 | `POST /v1/query:batch` | Core | sequential or parallel loop over #1; per-item envelopes + aggregate `summary`; `api.max_batch_size` |
+| 1 | `POST /v1/query` | Core | `RAGPipeline.run`; `top_k`, `include_trace`, optional `documents`; optional `rerank` (`true/false/null`) overrides `reranking.enabled`; optional `flag_run` persists metadata-only evidence keyed by tenant/owner/request_id; response includes `rerank_applied`/`flagged` (#310) |
+| 2 | `POST /v1/query:batch` | Core | sequential or parallel loop over #1; per-item envelopes + aggregate `summary`; `api.max_batch_size`; batch-level `rerank`/`flag_run` propagate to each item (#310) |
 | 2a | `POST /v1/operations/query` | Core | async query submit (issue #279); 202 + immediate `id/request_id`; bounded worker; owner+tenant scoped; completion recorded to history/telemetry/audit/cost |
+| 2a-r | `POST /v1/operations:rebuild-and-run` | Core | async rebuild-then-query operation (issue #317); synchronous `403 rebuild_disabled` / `400 governance_override_requires_opt_in` gates; deterministic stage progress (`config_validate→config_write→component_build→pipeline_swap→query`); `kind=rebuild_and_run`; owner+tenant scoped |
 | 2b | `GET /v1/operations/{op_id}` | Core | poll async operation status/result/error; coarse progress; no cross-owner/tenant enumeration |
-| 2c | `GET /v1/operations` | Core | list in-progress + recent completed operations; unified with experiments; `status/mine/recent_window_seconds/limit`; `mine=false` needs `governance` |
+| 2c | `GET /v1/operations` | Core | list in-progress + recent completed operations; unified with experiments; `status/kind/mine/owner/tenant/created_after/sort_by/order/page/page_size/recent_window_seconds/limit`; `total/page/page_size/has_more`; `mine=false` needs `governance` |
+| 2d | `POST /v1/operations/{op_id}:cancel` | Core | cancel queued query operations only; running/terminal/experiment operations return `409 invalid_request/operation_cancel_conflict`; owner+tenant scoped |
+| 2e | `GET /v1/operations/{op_id}:events` | Core | bounded redacted lifecycle events for query and experiment operations; metadata only, never query text, results or raw errors |
 | 3 | `POST /query` | Core | legacy alias of #1 (same envelope) |
 | 4 | `GET /health` | Ops | liveness: process up |
 | 5 | `GET /ready` | Ops | readiness: pipeline built; returns `config_revision` + `components` |
@@ -142,27 +175,47 @@ Legend: **[E]**xisting. Every row is asserted by `tests/test_api_contract.py`
 | 7 | `GET /v1/models`, `/v1/embedding-models` | Introspection | registry listings + active flags + active generation config |
 | 8 | `GET /v1/retrievers`, `/v1/rerankers`, `/v1/evaluators` | Introspection | providers, default retriever, effective similarity metric, enabled flags |
 | 9 | `GET /v1/guardrails` | Introspection | enabled/profile/providers + resolved input/output chains (previewable while disabled); per-section build errors reported, not raised |
-| 10 | `GET /v1/access` | Introspection | RBAC roles/personas, capabilities, request caps (config-driven, disabled by default); includes the caller's resolved tenant |
+| 9a | `GET /v1/guardrails/decisions` | Observability | bounded, redacted per-decision history (`request_id`/`guardrail`/`decision`/`stage` plus `since`/`until`/`page`/`page_size` filters); labels/reason redacted; cache replays marked `replayed=true` and excluded from hit-rate totals (#313) |
+| 10 | `GET /v1/access` | Introspection | RBAC roles/personas, capabilities, request caps (config-driven, disabled by default); includes the caller's resolved tenant and `auth_method` (`anonymous`, `api_key`, `tenant_api_key`, or the IdP method) |
 | 10b | `GET /v1/tenants` | Introspection | tenant/workspace/app identity + per-tenant policy (budget cap, retrieval depth, model allow-list, overlays); caller's resolved tenant + all configured tenants (#48) |
 | 10c | `GET/POST/DELETE /scim/v2/Users` (`/scim/v2/Users/{user_id}`), `/scim/v2/Groups` (`/scim/v2/Groups/{group_id}`) | Provisioning | SCIM 2.0 user/group lifecycle; dedicated SCIM bearer token; group membership feeds IdP-group -> RBAC role mapping (#49) |
-| 10d | `GET /v1/attribution` | Governance | request/spend totals grouped by tenant/workspace/app/user/cost_center over a rolling window (`tenant`, `window_seconds` filters) (#50) |
-| 10e | `GET /v1/admin/tenants` | Admin | tenant list with policy/limits; requires the `admin` (or `rebuild`) capability (#57) |
-| 10f | `POST /v1/admin/tenants/{tenant_id}` | Admin | apply a tenant policy update (budget cap etc.); returns the updated tenant list (#57) |
-| 10g | `GET /v1/admin/users` | Admin | identity/SCIM directory users; empty when identity is disabled (#57) |
-| 10h | `GET /v1/approvals`, `GET /v1/approvals/{request_id}`, `POST /v1/approvals/{request_id}/decision` | Governance / HITL | config-driven HITL approval workflow (off by default): paginated list (`page`/`page_size`, bounded by `api.approvals_page_size_max`) with server-side filters (`status`, `action`, `policy`, `requester`, `tenant`, created/updated ranges), deterministic `sort_by`/`order`, tenant scoping; get requests, submit approve/reject decisions; emits `policy/approval_decision` audit events (#123, #175) |
+| 10d | `GET /v1/attribution` | Governance | request/spend totals grouped by tenant/workspace/app/user/cost_center over a rolling window (`tenant`, `window_seconds`, `since`, `until`, `app`, `user`, `model` filters) (#50, #312) |
+| 10e | `GET /v1/admin/tenants` | Admin | tenant list with policy/limits; requires `tenant_admin` (or `rebuild`) (#57) |
+| 10f | `POST /v1/admin/tenants/{tenant_id}` | Admin | apply and persist a tenant policy update (budget cap, top-k, model allow-list, workspace/app/cost center, organization); returns the scoped tenant list (#57, #316) |
+| 10g | `GET /v1/admin/users`, `GET/PATCH /v1/admin/users/{user_id}` | Admin | identity/SCIM directory users plus tenant-scoped user read and mutation (active, roles, groups, cost center); requires `identity_read` / `identity_write` (#57, #316) |
+| 10n | `GET /v1/admin/roles`, `POST /v1/admin/roles`, `PATCH /v1/admin/roles`, `DELETE /v1/admin/roles` | Admin | list builtin/custom roles and manage custom role capabilities/caps; reserved roles and unknown capabilities are rejected (`admin_reserved_role`, `admin_unknown_capability`); requires `role_read` / `role_write` (#301) |
+| 10o | `GET /v1/admin/tenants/{tenant_id}/users`, `POST /v1/admin/tenants/{tenant_id}/users`, `DELETE /v1/admin/tenants/{tenant_id}/users/{user_id}`, `POST /v1/admin/tenants/{tenant_id}/users/{user_id}/roles` | Admin | tenant-scoped user lifecycle and role/group assignment; tenant admins stay inside their tenant, org admins inside their organization, and capability escalation is blocked (#301) |
+| 10p | `GET /v1/admin/superusers`, `POST /v1/admin/superusers`, `DELETE /v1/admin/superusers` | Admin | list/add/remove global superusers; deleting the last superuser is rejected (`admin_last_superuser`) (#301) |
+| 10q | `GET /v1/admin/organizations` | Admin | organization summary with member tenants from `access_control.organizations` and tenant `organization_id` links (#301) |
+| 10h | `GET /v1/approvals`, `GET /v1/approvals/{request_id}`, `POST /v1/approvals/{request_id}/decision`, `GET /v1/approvals/{request_id}/history`, `POST /v1/approvals:bulk-decision` | Governance / HITL | config-driven HITL approval workflow (off by default): paginated list (`page`/`page_size`, bounded by `api.approvals_page_size_max`) with server-side filters (`status`, `action`, `policy`, `requester`, `tenant`, created/updated ranges), deterministic `sort_by`/`order`, tenant scoping; SLA metadata from `hitl.sla_seconds`, typed evidence references, ordered redacted decision history, bounded bulk approve/reject with partial-failure results; emits `policy/approval_decision` audit events per applied decision (#123, #175, #314) |
+| 10i | `GET /v1/admin/auth-providers`, `POST /v1/admin/auth-providers` | Admin | list or upsert OIDC/SCIM/SAML-bridge providers from `config/auth_providers.yaml`; capability-gated (`rebuild`/`admin`); env-only secrets, never echoed (#299) |
+| 10j | `GET /v1/admin/auth-providers/{provider_id}`, `PATCH /v1/admin/auth-providers/{provider_id}`, `DELETE /v1/admin/auth-providers/{provider_id}` | Admin | inspect, patch or delete a provider definition; 404 for unknown ids, 400 for literal secrets or unsupported providers (#299) |
+| 10k | `POST /v1/admin/auth-providers/{provider_id}:test` | Admin | validate issuer/audience/jwks/secret and claim requirements before adoption; direct SAML reports a bridge-required error instead of failing startup (#299) |
+| 10l | `GET /v1/admin/tenants/{tenant_id}/api-keys`, `POST /v1/admin/tenants/{tenant_id}/api-keys` | Admin | list or create per-tenant API keys; raw key is returned only once at creation; persisted records contain a visible prefix and HMAC digest only; capability-gated (`rebuild`/`admin`) and tenant-scoped (#300) |
+| 10m | `POST /v1/admin/tenants/{tenant_id}/api-keys/{key_id}:rotate`, `DELETE /v1/admin/tenants/{tenant_id}/api-keys/{key_id}` | Admin | rotate or revoke a tenant key; previous digests stop authenticating immediately; redacted `api_key` audit events record lifecycle changes (#300) |
 | 11 | `POST /v1/evaluate` | Evaluation | active or named evaluator; auto-retrieval; ground truth only when supported |
-| 11a | `GET /v1/eval/trends` | Evaluation | metric trend series/summaries over recent eval points (tenant-scoped) |
-| 11b | `GET /v1/eval/alerts` | Evaluation | regression alerts derived from `eval_datasets.regression` thresholds (firing/warning/critical) |
+| 11a | `GET /v1/eval/trends` | Evaluation | metric trend series/summaries over recent eval points (tenant-scoped); RBAC `evaluate` |
+| 11b | `GET /v1/eval/alerts` | Evaluation | regression alerts derived from `eval_datasets.regression` thresholds (firing/warning/critical); RBAC `evaluate` |
+| 11c | `GET /v1/eval/datasets` | Evaluation | dataset catalog from `eval_datasets.yaml` (kind/domain/case/doc counts, availability); served even while runs are disabled (#318) |
+| 11d | `POST /v1/eval/datasets/{dataset_id}:run` | Evaluation | 202; bounded background run over a configured dataset (`top_k`, `evaluator`, `max_cases`); owner/tenant scoped (#318) |
+| 11e | `GET /v1/eval/datasets/runs/{job_id}` | Evaluation | status, ordered progress events, aggregates and bounded redacted case results; cancelled runs keep completed cases (#318) |
+| 11f | `POST /v1/eval/datasets/runs/{job_id}:cancel` | Evaluation | request cancellation, applied between cases (#318) |
+| 11g | `POST /v1/eval/datasets/runs/{job_id}:retry` | Evaluation | 202; start a new job for a terminal run (#318) |
+| 11h | `POST /v1/eval/datasets/runs/{job_id}:resume` | Evaluation | 202; resume a cancelled run while preserving completed case rows (#318) |
+| 11i | `POST /v1/feedback`, `GET /v1/feedback` | Feedback | submit and list bounded, redacted console feedback (`category`, optional `rating` 1-5/`screen`/`comment`/`request_id`), scoped by tenant + owner; category/filter/page bounds from `api.feedback` (#319) |
+| 11j | `GET /v1/feedback/summary` | Feedback | aggregate counts, ratings average, by-category/by-screen totals and latest timestamp; redacted and tenant/owner scoped (#319) |
 | 12 | `POST /v1/experiments` | Evaluation | 202; single run or `compare_embedding_models` / `compare_chunking_strategies` |
 | 13 | `GET /v1/experiments/{exp_id}` | Evaluation | status/result from the bounded experiment store |
 | 14 | `POST /v1/pipeline:rebuild` | What-if | construct-then-swap overrides; gated by `api.allow_rebuild` |
-| 15 | `GET /v1/governance/status` | Governance | limits from config + spend window + counters (reported even when disabled) |
-| 16 | `GET /v1/traces/{request_id}` | Observability | last-trace store (bounded LRU); 404 `trace_not_found` |
-| 17 | `GET /v1/metrics` | Observability | aggregate stage latencies (mean/p50/p95), failures by type/tag, cost, guardrails, cache, eval trend/alert summary |
+| 15 | `GET /v1/governance/status` | Governance | limits from config + spend window + counters (reported even when disabled); `window_seconds`/`since`/`until`/`app`/`user`/`model` filters bounded by `api.metrics` (#312) |
+| 16 | `GET /v1/traces/{request_id}` | Observability | last-trace store (bounded LRU) with redacted `stages[]` timeline (`name`/`start_ms`/`duration_ms`/`share_pct`/`status`/`span_id`); 404 `trace_not_found` |
+| 17 | `GET /v1/metrics` | Observability | aggregate stage latencies (mean/p50/p95), failures by type/tag, cost, guardrails, cache, eval trend/alert summary; same time/app/user/model filters (#312) |
+| 17a | `GET /v1/metrics/models` | Observability | bounded per-model cost/latency totals plus time-bucket series (`bucket_seconds`, `max_points`; caps from `api.metrics`) (#312) |
+| 17b | `GET /v1/governance/export.csv` | Governance | redacted, formula-safe CSV of the filtered run window (bounded by `api.metrics.export_max_rows`) (#312) |
 | 18 | `GET /metrics` | Ops | Prometheus exposition of the same run counters (optional extra) |
-| 19 | `GET /v1/audit` | Governance | audit events with `limit`/`event_type` filters; redacted | `AuditEventsResponse` | `audit` |
-| 20 | `GET /v1/audit/evidence` | Governance | evidence pack for a time window (`start`/`end`/`tenant`) | `EvidencePack` | `audit` |
-| 21 | `GET /v1/audit/export` | Governance | download filtered events as attachment | JSON/attachment | `audit` |
+| 19 | `GET /v1/audit` | Governance | audit events with `limit`/`event_type`/`request_id`/`tenant`/`outcome`/`since`/`until` filters; tenant scoped and redacted (#315) | `AuditEventsResponse` | `audit` |
+| 20 | `GET /v1/audit/evidence` | Governance | evidence pack for a time window (`start`/`end`/`tenant`); optional `request_id` adds chain segment, verification, config revision, curated request summary and redacted trace metadata (`evidence_not_found` 404) (#311/#315) | `AuditEvidenceResponse` | `audit` |
+| 21 | `GET /v1/audit/export` | Governance | download filtered events as JSON or `format=csv` (redacted, formula-safe, bounded by `api.audit_export_max_rows`) (#315) | JSON/CSV attachment | `audit` |
 | 22 | `GET /v1/audit/verify` | Governance | verify immutable hash chain (`region`) | `VerifyResult` | `audit` |
 | 23 | `POST /v1/audit/purge` | Governance | retention purge exporting before deletion | `PurgeResult` | `governance` |
 | 20 | `GET /docs`, `GET /redoc`, `GET /openapi.json` | Docs | generated from the Pydantic models |
@@ -190,19 +243,19 @@ The repeatable demo/capture script is [`docs/showcase/demo-walkthrough.md`](show
 
 | Screen | User interactions | Endpoints |
 |---|---|---|
-| **Overview / Health** | status, readiness + config revision, active model/retriever/reranker/evaluator, Get started checklist, role journey (Back/Next/Skip + docs links), demo-mode banner and reset | `/health`, `/ready`, `/v1/models`, `/v1/embedding-models`, `/v1/retrievers`, `/v1/rerankers`, `/v1/evaluators` |
-| **Query Studio** | task templates; enter query (or batch lines) synchronously or submit asynchronously for an instant `request_id` with in-place polling; `top_k`, rerank/include-trace; tabbed results (Answer, Documents, Trace, Guardrails, Resilience, Cache); copy/share Markdown + download; bounded local history with restore and **Compare with last run** deltas; sidebar Operations panel lists owner-scoped in-progress/recent work including experiments | `/v1/query`, `/v1/query:batch`, `/v1/operations/query`, `/v1/operations/{op_id}`, `/v1/operations`, `/v1/config` |
-| **Compare (what-if)** | pick config overrides (metric, retriever, model); rebuild then run A/B queries | `/v1/pipeline:rebuild`, `/v1/query` |
-| **Evaluation** | dataset picker (built-in benchmark, pasted JSON, or Dataset Studio authoring with case/document editors, inline validation, save/duplicate and round-trip import/export), background dataset jobs (up to 200 cases: live progress, cancel between cases, retry failed / resume unfinished, partial results, bounded history, JSON/CSV export), case-by-metric matrix, average-score chart, delta vs previous run, evaluator dropdown, ground-truth guidance, metric explanations, run comparison matrix, optional ground truth, auto-retrieved docs; launch + poll experiments | `/v1/evaluators`, `/v1/query`, `/v1/evaluate`, `/v1/experiments`, `/v1/experiments/{exp_id}` |
-| **Governance & Cost** | budget limits, spend window, per-request cost, guardrail hit-rate, time range + tenant/app/user filters, alerts preview, CSV/JSON metric export, raw Prometheus scrape | `/v1/governance/status`, `/v1/metrics`, `/metrics` |
-| **Guardrails** | profile/enabled/providers, resolved chains, probe query decisions, hit-rate | `/v1/guardrails`, `/metrics` |
-| **Approvals** | HITL queue (default `pending`) with action/policy/requester/tenant/age filters, search, sorting, pagination and configurable SLA warning/critical thresholds; sequential bulk approve/reject with explicit confirmation and partial-failure reporting; safe metadata-only JSON/CSV export; request detail with redacted context/policy, correlation/evidence ids, audited decisions; requires `approve` capability | `/v1/approvals`, `/v1/approvals/{request_id}`, `/v1/approvals/{request_id}/decision`, `/v1/access` |
-| **Audit** | filter by `limit`/`event_type`/request id; inspect redacted events; export metadata-only CSV/JSON | `/v1/audit` |
-| **Access / RBAC** | roles, capabilities, request caps, allowed models | `/v1/access` |
-| **Admin** | tenant scope indicator, confirmation prompts for sensitive updates, tenant policy view/update + identity directory users, audit export; requires `admin`/`rebuild` capability | `/v1/admin/tenants`, `/v1/admin/tenants/{tenant_id}`, `/v1/admin/users`, `/v1/access`, `/v1/audit` |
-| **Feedback** | structured review queue with privacy/redaction banner, annotation KPIs, reason breakdown bars, status/reason badges, ranked review table, redacted selected-request card, consistent JSON/CSV exports, one-action promote to dataset and evidence-pack handoff; notes stay out of share links | /v1/traces/{request_id}, /v1/audit (evidence) |
-| **Traces** | look up `request_id`; stage latency timeline/waterfall with span list, failure taxonomy, guardrail decisions, resilience, OTel ids, redaction-safe and raw trace views; cross-links to audit/metrics/governance/feedback for the same request; two-request diff; redacted JSON/Markdown evidence pack | `/v1/traces/{request_id}`, `/v1/audit`, `/v1/metrics`, `/v1/governance/status` |
-| **Settings (read-only)** | grouped, redacted effective-config cards (models/retrieval/reranking/evaluation/guardrails/observability/cache) with KPI summary, runtime provider summaries and raw payload behind `Raw (redacted)` | `/v1/config`, `/v1/models`, `/v1/embedding-models`, `/v1/retrievers`, `/v1/rerankers`, `/v1/evaluators`, `/v1/guardrails` |
+| **Overview / Health** | wireframe 242 status/KPI chips, readiness + config revision, active model/retriever/reranker/evaluator, key-value component cards, redacted health/readiness detail expander, Get started checklist, role journey (Back/Next/Skip + docs links), demo-mode banner and reset | `/health`, `/ready`, `/v1/models`, `/v1/embedding-models`, `/v1/retrievers`, `/v1/rerankers`, `/v1/evaluators` |
+| **Query Studio** | wireframe 243 structured answer card (status/cache/guardrail badges, latency/cost/document summary, Open trace + Flag run actions); task templates; enter query (or batch lines) synchronously or submit asynchronously for an instant `request_id` with in-place polling; `top_k`, include-trace and safe rerank-default control chips; ranked document score bars; stage latency chart, stable trace summary and combined Resilience + cache card with raw payloads behind labeled expanders; compact latency/cost/outcome comparison with a full-delta expander; copy/share Markdown + download; bounded local history with restore and **Compare with last run**; sidebar Operations panel filters/sorts/paginates owner-scoped work, shows progress + lifecycle events, links request ids to trace/audit/governance evidence, and confirms queued-query or queued rebuild-and-run cancel with failure-taxonomy errors and redacted payloads; Compare can submit the chosen override + query as one tracked `rebuild-and-run` operation | `/v1/query`, `/v1/query:batch`, `/v1/operations/query`, `/v1/operations:rebuild-and-run`, `/v1/operations/{op_id}`, `/v1/operations/{op_id}:cancel`, `/v1/operations/{op_id}:events`, `/v1/operations`, `/v1/config` |
+| **Compare (what-if)** | wireframe 247 KPI strip (`Config revision`, `Components changed`, `Overrides applied`, `Before snapshot`), `Illustrative mock-up` caption, before/after pipeline cards with `not configured` values and `changed` chip, component-delta and applied-override tables with change legend, safe before-snapshot empty state, wireframe footnote, and raw rebuild payload behind the redacted expander; rebuild then run A/B queries | `/v1/pipeline:rebuild`, `/v1/query` |
+| **Evaluation** | wireframe 248 `Illustrative mock-up` caption and `Dataset / Run / Results cards`, compact `Docs N | Cases N`, evaluator/query/GT and retrieval/metric captions; dataset picker (server catalog, built-in benchmark, pasted JSON, or Dataset Studio authoring with case/document editors, inline validation, save/duplicate and round-trip import/export), `Background job progress and status` with server-backed dataset runs (owner-scoped progress/events, aggregates, redacted case metrics, cancel/retry/resume, bounded session history and JSON/CSV export) plus explicit console-local fallback jobs (up to 200 cases: live progress, cancel between cases, retry failed / resume unfinished, partial results, bounded history, JSON/CSV export), abbreviated highlighted comparison matrix (`CP`, `AR`, `Faith`, `GT sim`), best-metric legend, `Average metric chart`, full-metric detail expander, evaluator dropdown, ground-truth guidance, metric explanations, optional ground truth, auto-retrieved docs; `Experiment status before raw JSON`, compact id/state/metrics line and redacted raw payload for launch + poll | `/v1/evaluators`, `/v1/eval/datasets`, `/v1/eval/datasets/{dataset_id}:run`, `/v1/eval/datasets/runs/{job_id}`, `/v1/eval/datasets/runs/{job_id}:cancel`, `/v1/eval/datasets/runs/{job_id}:retry`, `/v1/eval/datasets/runs/{job_id}:resume`, `/v1/query`, `/v1/evaluate`, `/v1/experiments`, `/v1/experiments/{exp_id}` |
+| **Governance & Cost** | wireframe 245 severity alerts with `critical` chip, cost/policy KPI strip, cost-dimension and failure bar charts, stacked guardrail decisions with `N decisions` totals and cache-hit-excluded legend, server time/tenant/app/user/model filters, server CSV export, per-model series and attribution tables, and raw spend/Prometheus payloads behind labeled expanders | `/v1/governance/status`, `/v1/metrics`, `/v1/metrics/models`, `/v1/attribution`, `/v1/governance/export.csv`, `/metrics` |
+| **Guardrails** | wireframe 246 status KPIs with `Illustrative mock-up` caption, ordered input/output chain cards with redacted option summaries, hit-rate KPI strip and stacked chart with `N decision(s)` totals and cache-hit-excluded legend, server decision history from `GET /v1/guardrails/decisions` with request/guardrail/decision/stage/time filters, pagination and replay markers, probe query to populate per-row redacted raw disclosures, and wireframe footnote | `/v1/guardrails`, `/v1/guardrails/decisions`, `/v1/metrics`, `/metrics` |
+| **Approvals** | wireframe 249 `Illustrative mock-up` caption with `Request summary header` chips and `Reason` line, `Structured context and policy panels (no JSON dump)` key-values, `Evidence and correlation chips` with deep-link/copy-only cues, structured server decision history and `Explicit approve / reject confirmation`; HITL queue (default `pending`) sends action/policy/requester/tenant/age filters, sorting and bounded pagination to the server, uses server SLA/evidence metadata, and submits bulk approve/reject to the non-atomic `/v1/approvals:bulk-decision` endpoint with per-request outcomes; safe metadata-only JSON/CSV export; raw payload stays behind the redacted expander; requires `approve` capability | `/v1/approvals`, `/v1/approvals/{request_id}`, `/v1/approvals/{request_id}/decision`, `/v1/approvals/{request_id}/history`, `/v1/approvals:bulk-decision`, `/v1/access` |
+| **Audit** | filter by `limit`/`event_type`/request id; export metadata-only CSV/JSON; `Summary KPIs`; timeline with event badges and actor/tenant/request correlation columns; expanded redacted detail | `/v1/audit` |
+| **Access / RBAC** | wireframe 251 identity/access KPIs (`Access control`, `Role`, `Sign-in`, `Retrieval depth`, `Capabilities`), `Illustrative mock-up - HTTP-only console` caption, compact `Current persona` lines, grouped granted/not-granted capability cards with plain-language notes, `What this means (plain language)` card, safe no-context empty state, and redacted raw expander | `/v1/access` |
+| **Admin** | wireframe 252 `Admin - tenant policy, directory and audit evidence` with `Illustrative mock-up - HTTP-only console` caption, tenant isolation/tenants/directory/active-users/recent-events KPIs, tenant scope + change-control banners, compact tenant policy cards, role/user/organization management, identity directory table, `Recent audit (metadata only)` table, confirmation-gated tenant updates, safe empty states, audit CSV export, and redacted raw expander; requires the admin capabilities (`tenant_admin`/`role_*`/`identity_*`) or `rebuild` | `/v1/admin/tenants`, `/v1/admin/tenants/{tenant_id}`, `/v1/admin/users`, `/v1/admin/users/{user_id}`, `/v1/admin/roles`, `/v1/admin/tenants/{tenant_id}/users`, `/v1/admin/tenants/{tenant_id}/users/{user_id}`, `/v1/admin/tenants/{tenant_id}/users/{user_id}/roles`, `/v1/admin/superusers`, `/v1/admin/organizations`, `/v1/admin/auth-providers`, `/v1/admin/auth-providers/{provider_id}`, `/v1/admin/auth-providers/{provider_id}:test`, `/v1/access`, `/v1/audit` |
+| **Feedback** | wireframe 254 `Illustrative mock-up - HTTP-only console` caption with privacy/redaction note, Total/Flagged/Promoted/Open-flags KPIs, compact `Reason breakdown`, status/reason-badged review table, JSON/CSV exports, selected-request card with Save/Promote/Open trace/Remove actions, redacted raw payload, and wireframe footnote; flag/save actions also submit redacted feedback to the #319 API and the screen shows server summary/recent records | `/v1/feedback`, `/v1/feedback/summary`, `/v1/traces/{request_id}`, `/v1/audit/evidence` |
+| **Traces** | wireframe 244 request lookup with #311-safe empty state; structured request summary (identity/scope/KPIs/OTel/failure badges), timeline/waterfall from `stages[]` with span caption, compact A/B/Delta compare first with full diff behind expander (two-request diff is console-side; no server diff endpoint), curated guardrail/resilience cards, drill-down raw payload behind `Raw (redacted)`, cross-links to audit/metrics/governance/feedback for the same request, redacted JSON/Markdown evidence pack | `/v1/traces/{request_id}`, `/v1/audit/evidence`, `/v1/audit`, `/v1/metrics`, `/v1/governance/status` |
+| **Settings (read-only)** | wireframe 253 read-only settings with `Illustrative mock-up - HTTP-only console` caption, redacted effective-config caption, active model/retriever/reranking/evaluator/cache KPIs, compact models/retrieval/reranking/evaluation/guardrails/observability/cache cards, safe no-config empty state, `Design system (component library)` preview, `Raw (redacted)` advanced expander with masked secrets/env references, and wireframe footnote | `/v1/config`, `/v1/models`, `/v1/embedding-models`, `/v1/retrievers`, `/v1/rerankers`, `/v1/evaluators`, `/v1/guardrails` |
 
 The Operations panel is server-backed and owner-scoped: authenticated subjects remain
 stable across refresh, while anonymous sessions use a UI-generated possession token that
@@ -218,10 +271,10 @@ card density without hiding values or controls.
 
 ### Role-aware navigation and onboarding (#130)
 
-The sidebar is grouped rather than a flat list: **Start here** (Overview, Query Studio),
-**Experiment** (Evaluation, Compare), **Governance & security** (Governance & Cost,
-Guardrails, Approvals, Audit, Access), **Operate** (Traces, Admin) and **Reference**
-(Settings).
+The sidebar is grouped rather than a flat list: **Start here** (Overview),
+**Experiment** (Query Studio, Compare, Evaluation), **Governance & security**
+(Governance & Cost, Guardrails, Approvals, Feedback, Access), **Operate** (Traces,
+Audit, Admin) and **Reference** (Settings).
 The console resolves the caller via `GET /v1/access` and uses the reported role and
 capabilities to:
 
@@ -286,9 +339,29 @@ query text, workspace and saved views survive). Every text/muted/accent/status t
 meets WCAG 2.2 AA (4.5:1) against its background and chart colours meet 3:1;
 `theme.theme_contrast_rows()` produces the evidence. Tables that cannot fit degrade to
 `.genai-card` cards that preserve **every** column and action, so no control disappears
-on narrow viewports. Tokens, breakpoints and the degradation contract are documented in
-[layout-and-theme.md](layout-and-theme.md); `tests/test_ui_theme.py` covers the helpers
-and the app wiring.
+on narrow viewports. Approved wireframe 255 (`Responsive density parity`) makes this
+contract explicit: `Desktop 1280 px` keeps a contained scrolling table, `Mobile 375 px /
+tablet 768 px` render one-column cards with no page-level horizontal scroll, and
+`Compact operational density` tightens card padding/margins for `Approvals | Audit |
+Traces | Admin` without hiding labels, values, filters or actions. Tokens, breakpoints
+and the degradation contract are documented in [layout-and-theme.md](layout-and-theme.md);
+`tests/test_ui_theme.py`, `tests/test_ui_responsive.py` and
+`tests/test_ui_wireframe_255.py` cover the helpers and the app wiring.
+
+### Trust banners, actions and progress (#256)
+
+Approved wireframe 256 makes the cross-cutting trust contract explicit in the Appearance
+panel: `DEMO` marks local fixtures with no backend requests, `REDACTED` masks sensitive
+values, `READ-ONLY` points YAML at the source of truth, `SCOPED` limits results to the
+resolved tenant, and `ADMIN / DESTRUCTIVE` confirms before continuing. The same contract
+keeps one primary action per surface, quiet secondary actions, explicit
+`Cancel job`/`Apply what-if & run`/`Submit decision` hierarchy, and consequence-naming
+confirmation copy. Loading cues stay visible during refresh for query, batch, pipeline
+rebuild and evaluation jobs, using a deterministic fill when a percentage is known and a
+skeleton otherwise. `ui/trust_view.py` remains pure and HTTP-only; the app consumes it via
+`trust_banner_markdown`, `action_markdown`, `progress_markdown` and the wireframe summary
+from Appearance, while `tests/test_ui_trust_view.py` and `tests/test_ui_wireframe_256.py`
+guard the contract.
 
 ### Persistent workspace and shareable deep links (#151)
 
@@ -430,6 +503,30 @@ Streamlit-free) and is covered by `tests/test_ui_dataset_studio.py`.
 | (added during delivery) | Responsiveness/density parity: shared table→card wrapper for dense tables, tablet/mobile degradation without losing columns or actions, contained table scrolling, compact density for Approvals/Audit/Traces/Admin | #255 |
 | (added during delivery) | Trust/copy polish: reusable demo/redacted/read-only/tenant-scoped/admin/destructive banners, primary/secondary/destructive action hierarchy, loading/skeleton/progress cues for query, batch, rebuild and evaluation jobs | #256 |
 | (added during delivery) | QA/capture pass: viewport/theme/mode matrix, area checklist, target capture manifest, structural HTTP/theme/docs guards, and documented maintainer-link exception in `docs/showcase/qa-and-captures.md` | #257 |
+| (wireframe implementation) | approved wireframe 242 Overview / Health parity: KPI chips, raw key-value component cards, redacted health/readiness detail note, guided checklist, section captions and footnote | #326 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 243 Query Studio parity: structured answer card/actions, control chips with safe rerank default, ranked documents, stage/total latency caption, stable trace and combined resilience/cache cards, compact comparison with full-delta expander | #327 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 244 Traces parity: request lookup with #311-safe empty state, structured summary card, timeline/waterfall with span caption, compact A/B/Delta compare with full diff expander, curated guardrail/resilience cards, drill-down raw payload and evidence pack | #328 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 245 Governance & Cost parity: severity alert chip, cost/policy KPI strip, cost-dimension and failure charts, stacked guardrail decisions with `N decisions` totals, cache-hit-excluded legend, filter/export caption, #312-safe empty state, and redacted raw expanders | #329 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 246 Guardrails parity: status KPIs, ordered input/output chain cards with redacted options, hit-rate chart with `N decision(s)` totals and cache-hit-excluded legend, #313-safe decision-history empty state, probe-driven rows with redacted raw disclosures, and wireframe footnote | #330 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 247 Compare parity: KPI strip, before/after pipeline cards with `not configured` and `changed` labels, component-delta and override tables with change legend, safe before-snapshot empty state, wireframe footnote, and redacted raw payload expander | #331 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 248 Evaluation parity: `Dataset / Run / Results cards` captions, compact dataset/run/results summaries, `Background job progress and status` with safe #318 empty state, abbreviated best-metric comparison matrix and chart, full-metric detail, and experiment status before redacted raw payload | #332 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 249 Approvals parity: `Request summary header` chips, redacted context/policy key-value panels, evidence chips with deep-link/copy-only cues, structured decision history, explicit confirmation copy, and redacted raw payload expander | #333 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 250 Audit parity: `Illustrative mock-up` caption, filter chips with #315-safe request-id note, `Summary KPIs`, prominent metadata-only CSV/JSON export, timeline with event badges and correlation columns, expanded redacted detail, and safe empty state | #334 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 251 Access parity: `Illustrative mock-up - HTTP-only console` caption, identity/access KPIs, compact persona lines, grouped granted/not-granted capability cards, `What this means (plain language)` notes, safe no-context empty state, and redacted raw expander | #335 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 252 Admin parity: `Illustrative mock-up - HTTP-only console` caption, tenant isolation/directory KPIs, scope + change-control banners, compact tenant policy cards, identity directory table, `Recent audit (metadata only)` table, confirmation-gated tenant updates, safe empty states, audit CSV export, and redacted raw expander | #336 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 253 Settings parity: `Illustrative mock-up - HTTP-only console` caption, redacted effective-config caption, compact models/retrieval/reranking/evaluation/guardrails/observability/cache cards, KPI summary, safe no-config empty state, `Raw (redacted)` advanced expander with masked secrets/env references, and `Illustrative wireframe - not a screenshot` footnote | #337 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 254 Feedback parity: `Illustrative mock-up - HTTP-only console` caption, privacy/redaction banner, Total/Flagged/Promoted/Open-flags KPIs, compact reason breakdown, status/reason-badged review table, JSON/CSV exports, selected-request card with Save/Promote/Open trace/Remove actions, redacted raw payload, safe empty state, and wireframe footnote | #338 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 255 Responsive density parity: global table-to-card degradation caption in Appearance, desktop contained-table/mobile one-column-card contract, no page-level horizontal scroll, compact operational density for Approvals/Audit/Traces/Admin, and `Illustrative wireframe - not a screenshot` footnote | #339 (`ui/wireframes-240-256`) |
+| (wireframe implementation) | approved wireframe 256 Trust banners, actions and progress parity: Appearance summary for demo/redacted/read-only/scoped/admin/destructive banners, primary/secondary/destructive action hierarchy with consequence-naming copy, and deterministic query/batch/rebuild/evaluation loading cues that stay visible during refresh, plus `Illustrative wireframe - not a screenshot` footnote | #340 (`ui/wireframes-240-256`) |
+| (admin console implementation) | Admin operations console `#304`: capability-gated tabs for auth providers (list/test/upsert, redacted metadata only), roles and capabilities (create/update/delete custom roles), tenant users/RBAC (list + role assignment), tenant API keys (create/rotate/revoke, visible prefix/metadata only — raw secret never displayed), global superusers (add/remove) and organizations; status badges, empty/error states, explicit confirmations for destructive actions, and request-id evidence links; `ApiClient` gains PATCH/DELETE plus the full `/v1/admin/*` surface | #304 (`ui/wireframes-240-256`) |
+| (audit server evidence implementation) | Audit screen `#371`: consumes the shipped #315 endpoints - server-side `request_id` filter on `GET /v1/audit`, server `/v1/audit/export` CSV/JSON downloads (no browser fabrication), and a redacted `/v1/audit/evidence` pack in an expander; stale "client-side filter" / "#315 unshipped" captions removed | #371 (`ui/wireframes-240-256`) |
+| (query-studio rerank/flag implementation) | Query Studio `#372`: per-request rerank override control (`Auto`/`Force on`/`Force off`) and a `Flag this run for review` checkbox send `rerank`/`flag_run` on `POST /v1/query`, `/v1/query:batch` and `/v1/operations/query`; result cards and badges render `rerank_override`/`rerank_applied`/`flagged`; the Flag run action re-runs with `flag_run=true` | #372 (`ui/wireframes-240-256`) |
+| (traces stage/evidence implementation) | Traces `#373`: renders the shipped #311 server `stages[]` timeline/waterfall (start, duration, share, status, span id) with legacy `latency.stages` fallback, and fetches `GET /v1/audit/evidence` for a redacted server evidence summary embedded in the pack (local bundle kept as fallback for 404/403); stale "backend #311" empty-state copy removed | #373 (`ui/wireframes-240-256`) |
+| (governance server implementation) | Governance & Cost `#374`: sends bounded `window_seconds`/`tenant`/`app`/`user`/`model` filters to `GET /v1/governance/status`, `/v1/metrics`, `/v1/attribution` and `/v1/metrics/models`; renders per-model series and attribution tables; downloads `GET /v1/governance/export.csv` with a local CSV fallback; stale "#312 pending" copy and display-only filter removed | #374 (`ui/wireframes-240-256`) |
+| (guardrail server implementation) | Guardrails `#375`: sends request id/guardrail/decision/stage/since filters and bounded pagination to `GET /v1/guardrails/decisions`; renders redacted request/time/outcome/replay rows with raw per-row disclosure, marks cache replays and excludes them from hit-rate stats, removes the stale "backend #313" empty state, and keeps the per-query decision probe | #375 (`ui/wireframes-240-256`) |
+| (approval server implementation) | Approvals `#376`: sends status/action/policy/requester/tenant/age filters, deterministic sort and bounded pagination to `GET /v1/approvals`; renders server SLA/evidence metadata and `GET /v1/approvals/{request_id}/history`; submits selected pending requests to non-atomic `POST /v1/approvals:bulk-decision` and shows per-request applied/skipped/failed outcomes; tenant widening remains a backend 403 and display-only filter copy is removed | #376 (`ui/wireframes-240-256`) |
+| (operations rebuild-and-run implementation) | Operations `#398`: Compare submits the selected override + query to `POST /v1/operations:rebuild-and-run`; the Operations panel polls the owner-scoped operation, renders deterministic stage/percent progress, the redacted config revision/components/applied overrides/query status result, lifecycle events and queued cancel, with failure-taxonomy rendering for disabled rebuild and governance opt-in | #398 (`ui/wireframes-240-256`) |
+| (server dataset run implementation) | Evaluation `#399`: lists `GET /v1/eval/datasets`, submits `POST /v1/eval/datasets/{dataset_id}:run`, polls `GET /v1/eval/datasets/runs/{job_id}` for progress/events/aggregates and renders redacted case metrics only; wires cancel/retry/resume endpoints and keeps console-local jobs as an explicit fallback when server runs are disabled or unavailable | #399 (`ui/wireframes-240-256`) |
 
 The forward roadmap (horizons H0-H4, workstreams A-M) is tracked in
 [enterprise-roadmap.md](enterprise-roadmap.md) and the GitHub Project board. Async

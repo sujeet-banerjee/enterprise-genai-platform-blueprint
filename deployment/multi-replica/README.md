@@ -17,6 +17,7 @@ or global-consistency certification.
 | Response cache | Process-local | Tenant/app/user are part of the key; no cross-replica sharing |
 | Rate limits | Process-local | External gateway/WAF remains responsible globally |
 | Approvals | Not durable | In-memory queue; external workflow store required |
+| Admin roles, tenant users, superusers, managed API keys, auth-provider snapshots, feedback | Not covered | Typed repositories share the persistence backend, but this qualification does not exercise cross-replica admin/identity writes |
 | SCIM directory | Not shared | External IdP required for multi-replica writes |
 | Pipeline rebuild | Single-process | Swap is not broadcast to peers; deploy config to all replicas |
 | Prometheus counters | Per-process | Scrape all replicas and aggregate at the edge |

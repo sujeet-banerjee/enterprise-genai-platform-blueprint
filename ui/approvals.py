@@ -26,6 +26,12 @@ SORT_OPTIONS = (
     "Longest pending first",
     "Shortest pending first",
 )
+SERVER_SORT_PARAMS = {
+    "Newest first": ("created_at", "desc"),
+    "Oldest first": ("created_at", "asc"),
+    "Longest pending first": ("created_at", "asc"),
+    "Shortest pending first": ("created_at", "desc"),
+}
 AGE_FILTER_OPTIONS = ("Any age", "> 1 hour", "> 4 hours", "> 24 hours")
 AGE_FILTER_HOURS = {
     "Any age": 0.0,
@@ -279,19 +285,47 @@ def _bucket_seconds(hours: Any, fallback: float) -> float:
     return max(0.0, parsed) * 3600.0
 
 
+def _server_sla(record: Mapping[str, Any], now: float) -> Optional[Dict[str, Any]]:
+    """Return usable server SLA metadata, if the response carries any (#314)."""
+    sla = record.get("sla")
+    if not isinstance(sla, Mapping):
+        return None
+    breached = sla.get("breached")
+    remaining = _as_number(sla.get("remaining_seconds"))
+    due_at = _as_number(sla.get("due_at"))
+    if remaining is None and due_at is not None:
+        remaining = max(0.0, due_at - now)
+    if not breached and remaining is None and due_at is None:
+        return None
+    return {"breached": bool(breached), "remaining_seconds": remaining}
+
+
 def sla_bucket(
     record: Mapping[str, Any],
     now: Optional[float] = None,
     warning_hours: float = DEFAULT_SLA_WARNING_HOURS,
     critical_hours: float = DEFAULT_SLA_CRITICAL_HOURS,
 ) -> str:
-    """Classify an approval as ok/warning/critical/decided/unknown."""
+    """Classify an approval as ok/warning/critical/decided/unknown.
+
+    Pending records prefer the server-reported SLA/breach timestamp (#314) and
+    fall back to the console's age thresholds for older API payloads.
+    """
     if _status_of(record) in DECISIONS:
         return "decided"
+    moment = float(now) if now is not None else time.time()
+    warning = _bucket_seconds(warning_hours, DEFAULT_SLA_WARNING_HOURS)
+    server = _server_sla(record, moment)
+    if server is not None:
+        if server["breached"]:
+            return "critical"
+        remaining = server["remaining_seconds"]
+        if remaining is not None and remaining <= warning:
+            return "warning"
+        return "ok"
     seconds = age_seconds(record, now)
     if seconds is None:
         return "unknown"
-    warning = _bucket_seconds(warning_hours, DEFAULT_SLA_WARNING_HOURS)
     critical = max(warning, _bucket_seconds(critical_hours, DEFAULT_SLA_CRITICAL_HOURS))
     if seconds >= critical:
         return "critical"
@@ -384,6 +418,7 @@ def approval_filter_options(
     """Collect stable filter option values from the current queue."""
     actions: set = set()
     policies: set = set()
+    policy_ids: set = set()
     requesters: set = set()
     tenants: set = set()
     for record in records or []:
@@ -393,6 +428,11 @@ def approval_filter_options(
         if action:
             actions.add(action)
         policies.update(policy_values(record))
+        policy = record.get("policy")
+        if isinstance(policy, Mapping):
+            policy_id = _redact_text(policy.get("policy_id"), 120)
+            if policy_id:
+                policy_ids.add(policy_id)
         requester = requester_value(record)
         if requester:
             requesters.add(requester)
@@ -402,8 +442,100 @@ def approval_filter_options(
     return {
         "actions": sorted(actions),
         "policies": sorted(policies),
+        "policy_ids": sorted(policy_ids),
         "requesters": sorted(requesters),
         "tenants": sorted(tenants),
+    }
+
+
+def approval_sort_params(sort_option: Any = DEFAULT_SORT) -> Dict[str, str]:
+    """Map a console sort label to the server ``sort_by``/``order`` contract."""
+    choice = str(sort_option or DEFAULT_SORT)
+    sort_by, order = SERVER_SORT_PARAMS.get(choice, SERVER_SORT_PARAMS[DEFAULT_SORT])
+    return {"sort_by": sort_by, "order": order}
+
+
+def approval_server_params(
+    *,
+    status: Any = DEFAULT_STATUS,
+    action: Any = ANY_VALUE,
+    policy: Any = ANY_VALUE,
+    requester: Any = ANY_VALUE,
+    tenant: Any = ANY_VALUE,
+    age: Any = AGE_FILTER_OPTIONS[0],
+    sort: Any = DEFAULT_SORT,
+    page: Any = 1,
+    page_size: Any = DEFAULT_PAGE_SIZE,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Build the server-side queue query from console filters (#175, #314)."""
+    params: Dict[str, Any] = {}
+    selected_status = status_filter(status)
+    if selected_status is not None:
+        params["status"] = selected_status
+    for key, value in (
+        ("action", action),
+        ("policy", policy),
+        ("requester", requester),
+        ("tenant", tenant),
+    ):
+        choice = str(value or ANY_VALUE).strip()
+        if choice and choice != ANY_VALUE:
+            params[key] = choice
+    hours = AGE_FILTER_HOURS.get(str(age or AGE_FILTER_OPTIONS[0]), 0.0)
+    if hours > 0:
+        moment = float(now) if now is not None else time.time()
+        params["created_before"] = round(moment - hours * 3600.0, 6)
+    try:
+        current_page = max(1, int(page))
+    except (TypeError, ValueError):
+        current_page = 1
+    try:
+        size = int(page_size)
+    except (TypeError, ValueError):
+        size = DEFAULT_PAGE_SIZE
+    size = max(1, min(100, size))
+    params.update(approval_sort_params(sort))
+    params.update({"page": current_page, "page_size": size})
+    return params
+
+
+def server_pagination(
+    payload: Any,
+    *,
+    items: Optional[Sequence[Mapping[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Normalize a paginated ``GET /v1/approvals`` response (#175)."""
+    data = payload if isinstance(payload, Mapping) else {}
+    page_items = list(items if items is not None else (data.get("requests") or []))
+    page_items = [item for item in page_items if isinstance(item, Mapping)]
+    try:
+        total = max(0, int(data.get("total", len(page_items))))
+    except (TypeError, ValueError):
+        total = len(page_items)
+    try:
+        size = max(1, int(data.get("page_size", DEFAULT_PAGE_SIZE)))
+    except (TypeError, ValueError):
+        size = DEFAULT_PAGE_SIZE
+    pages = (total + size - 1) // size if total else 0
+    try:
+        current = max(1, int(data.get("page", 1)))
+    except (TypeError, ValueError):
+        current = 1
+    if pages:
+        current = min(current, pages)
+    start = (current - 1) * size if pages else 0
+    end = min(start + len(page_items), total) if pages else 0
+    return {
+        "items": page_items,
+        "page": current,
+        "page_size": size,
+        "total": total,
+        "pages": pages,
+        "start": start,
+        "end": end,
+        "has_prev": pages > 0 and current > 1,
+        "has_next": pages > 0 and current < pages,
     }
 
 
@@ -619,6 +751,46 @@ def bulk_result_row(
     }
 
 
+def bulk_decision_payload(
+    request_ids: Sequence[Any],
+    decision: Any,
+    decided_by: Optional[str] = None,
+    note: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Build the ``POST /v1/approvals:bulk-decision`` body (#314)."""
+    payload = decision_payload(decision, decided_by, note)
+    ids = list(dict.fromkeys(_clean_id(item) for item in request_ids or []))
+    ids = [item for item in ids if item]
+    if not ids:
+        raise ValueError("Select at least one approval request")
+    body: Dict[str, Any] = {"request_ids": ids, "decision": payload["decision"]}
+    if payload.get("decided_by"):
+        body["decided_by"] = payload["decided_by"]
+    if payload.get("note"):
+        body["reason"] = payload["note"]
+    return body
+
+
+def bulk_result_from_server(
+    result: Mapping[str, Any], decision: Any
+) -> Dict[str, str]:
+    """Normalize one server bulk-result item for partial-failure rendering."""
+    applied = bool(result.get("applied"))
+    status = result.get("status")
+    failure_type = result.get("failure_type") or ""
+    message = result.get("message") or ""
+    if not applied and not failure_type:
+        failure_type = "not_applied"
+    return bulk_result_row(
+        result.get("request_id"),
+        decision,
+        ok=applied,
+        status=status,
+        failure_type=failure_type,
+        error=message,
+    )
+
+
 def bulk_summary(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     """Aggregate per-item bulk results for partial-failure reporting."""
     succeeded = 0
@@ -772,10 +944,40 @@ def _collect_evidence(
                 _collect_evidence(element, source, path, rows, seen)
 
 
+def _collect_server_evidence(
+    record: Mapping[str, Any], rows: List[Dict[str, str]], seen: set
+) -> None:
+    entries = record.get("evidence")
+    if not isinstance(entries, (list, tuple)):
+        return
+    kind_map = {"audit_request": "audit_request_id"}
+    for raw in entries:
+        if not isinstance(raw, Mapping):
+            continue
+        kind = _redact_text(raw.get("kind"), 80).lower()
+        value = _clean_id(raw.get("ref") or raw.get("value"))
+        if not kind or not value:
+            continue
+        display_kind = kind_map.get(kind, kind)
+        fingerprint = (display_kind, value)
+        if fingerprint in seen:
+            continue
+        seen.add(fingerprint)
+        rows.append(
+            {
+                "kind": display_kind,
+                "value": value,
+                "source": "evidence",
+                "label": _redact_text(raw.get("label"), 120),
+            }
+        )
+
+
 def evidence_links(record: Mapping[str, Any]) -> List[Dict[str, str]]:
-    """Extract copyable trace/run/audit correlation ids from context/policy."""
+    """Extract server and copyable trace/run/audit correlation ids."""
     rows: List[Dict[str, str]] = []
     seen: set = set()
+    _collect_server_evidence(record, rows, seen)
     for source in ("context", "policy"):
         _collect_evidence(record.get(source), source, "", rows, seen)
     return rows[:20]

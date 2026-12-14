@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from html import escape
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from ui.components import redact_payload
 
@@ -66,10 +66,49 @@ PROGRESS_LABELS: Dict[str, str] = {
     "approvals": "Loading approvals...",
 }
 
+WIREFRAME_TITLE = "Trust banners, actions and progress"
+WIREFRAME_TRUST_SECTION = "Consistent trust banners"
+WIREFRAME_TRUST_ROWS = (
+    ("DEMO", "Local fixtures only; no backend requests"),
+    ("REDACTED", "Sensitive values are masked"),
+    ("READ-ONLY", "YAML files are the source of truth"),
+    ("SCOPED", "Results are limited to the resolved tenant"),
+    ("ADMIN / DESTRUCTIVE", "Confirm before continuing"),
+)
+WIREFRAME_ACTION_SECTION = "Action hierarchy"
+WIREFRAME_ACTION_ROWS = (
+    ("Run query", "primary"),
+    ("Apply what-if & run", "admin"),
+    ("Submit decision", "admin"),
+    ("Cancel job", "destructive"),
+)
+WIREFRAME_ACTION_HINT = (
+    "Copy names the consequence; secondary actions stay quiet"
+)
+WIREFRAME_PROGRESS_SECTION = "Loading and progress cues"
+WIREFRAME_PROGRESS_ROWS = (
+    ("Running query...", None),
+    ("Running batch...  6 queries", None),
+    ("Rebuilding pipeline...", None),
+    ("Evaluating cases...  50%", 50),
+)
+WIREFRAME_PROGRESS_HINT = "Job status remains visible during refresh"
+WIREFRAME_FOOTNOTE = "Illustrative wireframe - not a screenshot"
+
 __all__ = [
     "ACTION_HIERARCHIES",
     "PROGRESS_LABELS",
     "TRUST_BANNERS",
+    "WIREFRAME_ACTION_HINT",
+    "WIREFRAME_ACTION_ROWS",
+    "WIREFRAME_ACTION_SECTION",
+    "WIREFRAME_FOOTNOTE",
+    "WIREFRAME_PROGRESS_HINT",
+    "WIREFRAME_PROGRESS_ROWS",
+    "WIREFRAME_PROGRESS_SECTION",
+    "WIREFRAME_TITLE",
+    "WIREFRAME_TRUST_ROWS",
+    "WIREFRAME_TRUST_SECTION",
     "action_markdown",
     "action_model",
     "button_kwargs",
@@ -78,6 +117,10 @@ __all__ = [
     "progress_model",
     "trust_banner_markdown",
     "trust_banner_model",
+    "wireframe_action_rows",
+    "wireframe_progress_rows",
+    "wireframe_trust_rows",
+    "wireframe_trust_summary_markdown",
 ]
 
 
@@ -241,3 +284,52 @@ def progress_markdown(progress: Mapping[str, Any]) -> str:
         parts.append(f'<span class="genai-progress-detail">{escape(_text(progress["detail"]))}</span>')
     parts.append("</div>")
     return "".join(parts)
+
+
+def wireframe_trust_rows() -> List[Dict[str, str]]:
+    """Return the wireframe 256 trust-banner cues in display order."""
+    return [
+        {"label": _text(label), "message": _text(message)}
+        for label, message in WIREFRAME_TRUST_ROWS
+    ]
+
+
+def wireframe_action_rows() -> List[Dict[str, Any]]:
+    """Return the wireframe 256 action hierarchy as normalized actions."""
+    return [action_model(label, hierarchy) for label, hierarchy in WIREFRAME_ACTION_ROWS]
+
+
+def wireframe_progress_rows() -> List[Dict[str, Any]]:
+    """Return the wireframe 256 loading cues with an optional percent."""
+    return [
+        {"text": _text(text), "percent": percent}
+        for text, percent in WIREFRAME_PROGRESS_ROWS
+    ]
+
+
+def wireframe_trust_summary_markdown() -> str:
+    """Render the wireframe 256 trust/action/progress contract as compact HTML."""
+    trust_items = "".join(
+        f"<li><strong>{escape(row['label'])}</strong> {escape(row['message'])}</li>"
+        for row in wireframe_trust_rows()
+    )
+    action_items = "".join(
+        f"<li>{action_markdown(action)}</li>" for action in wireframe_action_rows()
+    )
+    progress_items = "".join(
+        f"<li>{escape(row['text'])}</li>" for row in wireframe_progress_rows()
+    )
+    return (
+        '<div class="genai-card genai-trust-wireframe-summary">'
+        f"<h4>{escape(WIREFRAME_TITLE)}</h4>"
+        f"<p><strong>{escape(WIREFRAME_TRUST_SECTION)}</strong></p>"
+        f"<ul>{trust_items}</ul>"
+        f"<p><strong>{escape(WIREFRAME_ACTION_SECTION)}</strong></p>"
+        f"<ul>{action_items}</ul>"
+        f'<p class="genai-muted">{escape(WIREFRAME_ACTION_HINT)}</p>'
+        f"<p><strong>{escape(WIREFRAME_PROGRESS_SECTION)}</strong></p>"
+        f"<ul>{progress_items}</ul>"
+        f'<p class="genai-muted">{escape(WIREFRAME_PROGRESS_HINT)}</p>'
+        f'<p class="genai-muted">{escape(WIREFRAME_FOOTNOTE)}</p>'
+        "</div>"
+    )

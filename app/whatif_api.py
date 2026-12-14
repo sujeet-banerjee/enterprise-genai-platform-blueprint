@@ -23,6 +23,16 @@ from core.services.failure_classifier import FailureType
 MODEL_OVERRIDE_KEYS = ("active_model", "active_embedding_model")
 RETRIEVAL_OVERRIDE_KEYS = ("default_retriever", "similarity_metric", "top_k")
 
+# Deterministic stage weights for the async rebuild-and-run workflow (#317).
+# Each stage's value is the cumulative percent complete when the stage finishes.
+REBUILD_RUN_STAGE_PROGRESS = {
+    "config_validate": 5,
+    "config_write": 10,
+    "component_build": 50,
+    "pipeline_swap": 60,
+    "query": 100,
+}
+
 
 class RebuildError(Exception):
     """Base class for rebuild failures."""
@@ -67,6 +77,20 @@ def describe_pipeline(pipeline: Any) -> Dict[str, Optional[str]]:
         "evaluator": _name(getattr(pipeline, "evaluator", None)),
         "query_expander": _name(getattr(pipeline, "query_expander", None)),
     }
+
+
+def apply_pipeline_swap(application: Any, pipeline: Any, introspection: Any) -> int:
+    """Atomically install a rebuilt pipeline and bump the config revision (#317).
+
+    Shared by the synchronous ``/v1/pipeline:rebuild`` route and the async
+    rebuild-and-run workflow so both use identical swap semantics.
+    """
+    application.state.pipeline = pipeline
+    application.state.introspect = introspection
+    application.state.config_revision = (
+        int(getattr(application.state, "config_revision", 0)) + 1
+    )
+    return int(application.state.config_revision)
 
 
 def _load_yaml(path: Path) -> dict:
@@ -165,7 +189,16 @@ class PipelineRebuildService:
         self,
         request: RebuildRequest,
         swap: Callable[[Any, Any], None],
+        on_stage: Optional[Callable[[str, int], None]] = None,
     ) -> Dict[str, Any]:
+        def _stage(name: str) -> None:
+            if on_stage is None:
+                return
+            try:
+                on_stage(name, REBUILD_RUN_STAGE_PROGRESS[name])
+            except Exception:  # noqa: BLE001 - progress must never break the rebuild
+                pass
+
         if not self.allow_rebuild:
             raise RebuildNotAllowedError(
                 "Runtime pipeline rebuild is disabled; set api.allow_rebuild: true to enable it."
@@ -174,13 +207,16 @@ class PipelineRebuildService:
             raise GovernanceOverrideError(
                 "Governance overrides require allow_governance_override=true."
             )
+        _stage("config_validate")
 
         with self._lock:
             paths = self._materialize(request)
+            _stage("config_write")
             try:
                 pipeline = self._builder(**self._builder_kwargs(paths))
             except Exception as exc:  # noqa: BLE001 - surfaced as a 400 to the caller
                 raise RebuildValidationError(f"Candidate configuration is invalid: {exc}") from exc
+            _stage("component_build")
 
             introspection = IntrospectionService(
                 models_config_path=paths["models_config_path"],
@@ -192,6 +228,7 @@ class PipelineRebuildService:
                 guardrails_config_path=paths.get("guardrails_config_path"),
             )
             swap(pipeline, introspection)
+            _stage("pipeline_swap")
 
         return {
             "status": "rebuilt",
@@ -235,11 +272,7 @@ def register_whatif_routes(
             )
 
         def _swap(pipeline, introspection) -> None:
-            request.app.state.pipeline = pipeline
-            request.app.state.introspect = introspection
-            request.app.state.config_revision = (
-                int(getattr(request.app.state, "config_revision", 0)) + 1
-            )
+            apply_pipeline_swap(request.app, pipeline, introspection)
 
         try:
             result = service.rebuild(payload, _swap)

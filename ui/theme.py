@@ -375,7 +375,9 @@ def styles(
   border-bottom: 1px solid var(--genai-border);
 }}
 .genai-sidebar-mark {{ min-width: 2.8rem; height: 1.8rem; font-size: 0.7rem; }}
+.genai-sidebar-titles {{ display: flex; flex-direction: column; gap: 0.05rem; }}
 .genai-sidebar-name {{ font-weight: 650; color: var(--genai-text); }}
+.genai-sidebar-caption {{ font-size: 0.68rem; line-height: 1.2; }}
 [data-testid="stSidebar"] {{
   background: var(--genai-surface);
   border-right: 1px solid var(--genai-border);
@@ -412,6 +414,17 @@ def styles(
   gap: var(--genai-gap);
 }}
 .genai-responsive-table__cards .genai-card {{ margin-bottom: 0; }}
+.genai-responsive-wireframe-summary {{
+  padding: 0.6rem 0.75rem;
+  margin: 0.5rem 0 0;
+}}
+.genai-responsive-wireframe-summary h4 {{ margin: 0 0 0.25rem; font-size: 0.95rem; }}
+.genai-responsive-wireframe-summary p {{
+  margin: 0 0 0.25rem;
+  font-size: var(--genai-font-caption);
+  line-height: 1.4;
+}}
+.genai-responsive-wireframe-summary p:last-child {{ margin-bottom: 0; }}
 .genai-density-approvals .genai-card,
 .genai-density-audit .genai-card,
 .genai-density-traces .genai-card,
@@ -434,6 +447,24 @@ def styles(
   border-radius: 0.35rem;
   font-size: var(--genai-font-caption);
 }}
+.genai-design-system {{
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: var(--genai-gap);
+}}
+.genai-design-system-title {{ margin: 0 0 0.25rem 0; }}
+.genai-design-system-section {{
+  border: 1px solid var(--genai-border);
+  border-radius: 0.5rem;
+  padding: var(--genai-padding);
+  background: var(--genai-surface);
+}}
+.genai-design-system-section h5 {{
+  margin: 0 0 0.5rem 0;
+  color: var(--genai-muted);
+  font-size: var(--genai-font-caption);
+}}
+.genai-badge-row {{ display: flex; flex-wrap: wrap; gap: 0.4rem; }}
 .genai-kpi-strip {{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
@@ -464,6 +495,17 @@ def styles(
 .genai-alert-success {{ border-left-color: var(--genai-success); }}
 .genai-alert-info {{ border-left-color: var(--genai-accent); }}
 .genai-alert-title {{ font-weight: 700; margin-bottom: 0.25rem; }}
+.genai-alert-level {{
+  display: inline-block;
+  margin: 0 0 0.25rem 0.5rem;
+  padding: 0 0.4rem;
+  border-radius: 999px;
+  background: var(--genai-bg);
+  color: var(--genai-muted);
+  font-size: var(--genai-font-caption);
+  font-weight: 600;
+  text-transform: uppercase;
+}}
 .genai-alert-message {{ margin-bottom: 0.4rem; }}
 .genai-alert-meta {{ display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.4rem; }}
 .genai-alert-code, .genai-alert-request code {{
@@ -535,6 +577,28 @@ def styles(
   border-radius: 999px;
   background: linear-gradient(90deg, var(--genai-border), var(--genai-surface), var(--genai-border));
 }}
+.genai-trust-wireframe-summary {{
+  padding: 0.6rem 0.75rem;
+  margin: 0.5rem 0 0;
+}}
+.genai-trust-wireframe-summary h4 {{
+  margin: 0 0 0.35rem;
+  font-size: 0.95rem;
+}}
+.genai-trust-wireframe-summary p {{
+  margin: 0 0 0.2rem;
+  font-size: var(--genai-font-caption);
+}}
+.genai-trust-wireframe-summary ul {{
+  margin: 0 0 0.4rem;
+  padding-left: 1.1rem;
+}}
+.genai-trust-wireframe-summary li {{
+  margin: 0 0 0.15rem;
+  font-size: var(--genai-font-caption);
+  line-height: 1.35;
+}}
+.genai-trust-wireframe-summary .genai-action {{ margin: 0; }}
 .genai-query-badges {{ display: flex; flex-wrap: wrap; gap: 0.35rem; margin-bottom: 0.6rem; }}
 .genai-query-answer {{ white-space: pre-wrap; line-height: 1.5; }}
 .genai-query-failure {{ color: var(--genai-danger); font-weight: 600; }}
@@ -588,8 +652,21 @@ def styles(
   gap: 0.75rem;
 }}
 .genai-diff-cards .genai-card {{ height: 100%; }}
+.genai-compare-card h4 {{ margin-bottom: 0.35rem; }}
+.genai-compare-chip {{
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.14);
+  color: inherit;
+  font-size: var(--genai-font-caption);
+}}
+.genai-compare-empty {{ margin: 0.5rem 0; }}
 .genai-diff-table th {{ color: var(--genai-muted); font-weight: 600; }}
 .genai-eval-matrix td.genai-metric-best {{ color: var(--genai-success); font-weight: 600; }}
+.genai-eval-wireframe th {{ font-size: var(--genai-font-caption); text-transform: uppercase; letter-spacing: 0.04em; }}
+.genai-eval-empty {{ margin: 0.5rem 0; color: var(--genai-muted); }}
 .genai-waterfall-stage {{ font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: var(--genai-font-caption); }}
 .genai-waterfall-track {{
   display: block;
@@ -726,6 +803,16 @@ def styles(
   vertical-align: top;
 }}
 .genai-decision-table th {{ color: var(--genai-muted); font-weight: 600; }}
+.genai-replay-marker {{
+  display: inline-block;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  border: 1px solid var(--genai-warning);
+  color: var(--genai-warning);
+  font-size: var(--genai-font-caption);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}}
 .genai-raw-record summary {{ cursor: pointer; color: var(--genai-accent); }}
 .genai-raw-record pre {{
   max-height: 14rem;
@@ -754,6 +841,24 @@ def styles(
   background: var(--genai-surface);
 }}
 .genai-decision-history summary {{ cursor: pointer; color: var(--genai-accent); }}
+.genai-approval-wireframe-meta, .genai-approval-wireframe-reason {{
+  margin: 0.15rem 0;
+  color: var(--genai-muted);
+  font-size: var(--genai-font-caption);
+  overflow-wrap: anywhere;
+}}
+.genai-approval-wireframe-check {{
+  margin-top: 0.5rem;
+  color: var(--genai-muted);
+  font-size: var(--genai-font-caption);
+}}
+.genai-approval-choice-chips {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-bottom: 0.5rem;
+}}
+.genai-approval-wireframe-empty {{ padding: 0.75rem; }}
 .genai-audit-timeline {{ overflow-x: auto; }}
 .genai-audit-table {{
   width: 100%;
@@ -777,6 +882,26 @@ def styles(
   overflow-wrap: anywhere;
   font-size: var(--genai-font-caption);
 }}
+.genai-audit-wireframe-filters,
+.genai-audit-wireframe-export {{
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.5rem;
+}}
+.genai-audit-wireframe-filters .genai-card-description,
+.genai-audit-wireframe-export .genai-card-description {{
+  flex-basis: 100%;
+  margin: 0.2rem 0 0;
+}}
+.genai-audit-wireframe-detail {{
+  margin-top: var(--genai-gap);
+  padding: 0.75rem;
+  border: 1px solid var(--genai-border);
+}}
+.genai-audit-wireframe-detail h4 {{ margin-top: 0; }}
+.genai-audit-wireframe-empty {{ padding: 0.75rem; }}
 .genai-access-groups {{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
@@ -806,6 +931,28 @@ def styles(
 .genai-access-notes {{ margin-bottom: var(--genai-gap); }}
 .genai-access-notes ul {{ margin: 0; padding-left: 1.2rem; }}
 .genai-access-notes li {{ margin-bottom: 0.3rem; }}
+.genai-access-wireframe-persona {{ margin-bottom: var(--genai-gap); }}
+.genai-access-wireframe-line {{
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+  font-size: var(--genai-font-caption);
+}}
+.genai-access-wireframe-group ul {{ list-style: none; }}
+.genai-access-wireframe-item {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.4rem;
+  align-items: baseline;
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--genai-border);
+}}
+.genai-access-wireframe-item:last-child {{ border-bottom: none; }}
+.genai-access-wireframe-grant {{ font-weight: 600; min-width: 6.5rem; }}
+.genai-access-wireframe-name {{ font-weight: 600; overflow-wrap: anywhere; }}
+.genai-access-wireframe-note {{ color: var(--genai-muted); flex: 1 1 14rem; }}
+.genai-access-wireframe-notes {{ margin-bottom: var(--genai-gap); }}
+.genai-access-wireframe-notes ul {{ margin: 0; padding-left: 1.2rem; }}
+.genai-access-wireframe-empty {{ padding: 0.75rem; }}
 .genai-settings-sections {{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr));
@@ -827,6 +974,12 @@ def styles(
   margin: 0;
   overflow-wrap: anywhere;
 }}
+.genai-settings-wireframe-sections {{
+  margin-bottom: var(--genai-gap);
+}}
+.genai-settings-wireframe-empty {{
+  padding: 0.75rem;
+}}
 .genai-admin-sections {{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr));
@@ -845,6 +998,13 @@ def styles(
   gap: 0.5rem;
 }}
 .genai-admin-card-head h4 {{ margin: 0; overflow-wrap: anywhere; }}
+.genai-admin-wireframe-tenant {{ padding: 0.75rem; }}
+.genai-admin-wireframe-line {{
+  margin: 0.3rem 0 0;
+  color: var(--genai-muted);
+  font-size: var(--genai-font-caption);
+  overflow-wrap: anywhere;
+}}
 .genai-admin-change p {{ color: var(--genai-muted); margin-bottom: 0; }}
 .genai-admin-table {{
   width: 100%;
@@ -858,6 +1018,19 @@ def styles(
   vertical-align: top;
 }}
 .genai-admin-table th {{ color: var(--genai-muted); font-weight: 600; }}
+.genai-admin-console-table {{
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--genai-font-caption);
+}}
+.genai-admin-console-table th, .genai-admin-console-table td {{
+  padding: 0.45rem 0.5rem;
+  border-bottom: 1px solid var(--genai-border);
+  text-align: left;
+  vertical-align: top;
+}}
+.genai-admin-console-table th {{ color: var(--genai-muted); font-weight: 600; }}
+.genai-admin-console-table code {{ overflow-wrap: anywhere; }}
 .genai-admin-user {{ font-weight: 600; overflow-wrap: anywhere; }}
 .genai-admin-status {{ white-space: nowrap; }}
 .genai-status {{
@@ -913,6 +1086,19 @@ def styles(
 }}
 .genai-feedback-reason-bar {{ display: block; height: 100%; background: var(--genai-accent); }}
 .genai-feedback-reason-count {{ font-variant-numeric: tabular-nums; font-weight: 600; }}
+.genai-feedback-wireframe-reasons {{
+  margin-bottom: var(--genai-gap);
+}}
+.genai-feedback-wireframe-reasons h4 {{ margin: 0 0 0.35rem; }}
+.genai-feedback-wireframe-reason {{
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.8fr) minmax(4rem, 1.2fr) auto;
+  gap: 0.5rem;
+  padding: 0.15rem 0;
+}}
+.genai-feedback-wireframe-reason span:first-child {{ color: var(--genai-muted); }}
+.genai-feedback-wireframe-table {{ margin-bottom: var(--genai-gap); }}
+.genai-feedback-wireframe-empty {{ padding: 0.75rem; }}
 @media (min-width: 1024px) {{
   [data-testid="stSidebar"] > div:first-child {{
     position: sticky;
@@ -936,11 +1122,13 @@ def styles(
   .stApp [data-testid="stHorizontalBlock"] {{ flex-wrap: wrap; }}
   .stApp .stDataFrame {{ overflow-x: auto; }}
   .genai-card {{ padding: 0.5rem; }}
+  .genai-design-system {{ grid-template-columns: 1fr; }}
   .genai-kpi-strip {{ grid-template-columns: 1fr; }}
   .genai-latency-row {{ flex-wrap: wrap; }}
   .genai-latency-label, .genai-latency-value {{ min-width: 100%; text-align: left; }}
   .genai-score-track {{ width: 100%; }}
   .genai-compare-table, .genai-waterfall-table, .genai-diff-table {{ font-size: var(--genai-font-caption); }}
+  .genai-eval-wireframe {{ font-size: var(--genai-font-caption); }}
   .genai-waterfall-track {{ min-width: 3rem; width: 100%; }}
   .genai-cost-row, .genai-failure-row, .genai-guardrail-row {{ grid-template-columns: 1fr; gap: 0.2rem; }}
   .genai-cost-value, .genai-failure-value, .genai-guardrail-value {{ min-width: 0; text-align: left; }}
@@ -951,18 +1139,25 @@ def styles(
   .genai-decision-table {{ min-width: 44rem; }}
   .genai-table {{ min-width: 40rem; }}
   .genai-audit-table {{ min-width: 52rem; }}
+  .genai-audit-wireframe-filters,
+  .genai-audit-wireframe-export {{ flex-direction: column; align-items: flex-start; }}
   .genai-access-groups {{ grid-template-columns: 1fr; }}
   .genai-access-item {{ grid-template-columns: 1fr; gap: 0.15rem; }}
   .genai-access-note {{ grid-column: 1; }}
+  .genai-access-wireframe-grant {{ min-width: 100%; }}
+  .genai-access-wireframe-line {{ overflow-wrap: anywhere; }}
   .genai-admin-sections, .genai-admin-cards, .genai-settings-sections {{ grid-template-columns: 1fr; }}
+  .genai-admin-card-head {{ flex-wrap: wrap; }}
   .genai-settings-sections .genai-card dl {{ grid-template-columns: 1fr; gap: 0.15rem; }}
   .genai-settings-sections .genai-card dd {{ margin-bottom: 0.35rem; }}
   .genai-feedback-table {{ min-width: 48rem; }}
   .genai-feedback-reason {{ grid-template-columns: 1fr; gap: 0.15rem; }}
   .genai-feedback-reason-track {{ width: 100%; }}
   .genai-admin-table {{ min-width: 42rem; }}
+  .genai-admin-console-table {{ min-width: 40rem; }}
   .genai-evidence-chips {{ flex-direction: column; align-items: flex-start; }}
   .genai-evidence-chips .genai-chip {{ max-width: 100%; }}
+  .genai-approval-choice-chips {{ flex-direction: column; align-items: flex-start; }}
   .genai-trust-banner {{ padding: 0.5rem; }}
   .genai-progress-note {{ gap: 0.25rem; }}
   .genai-progress-track, .genai-progress-skeleton {{ flex-basis: 100%; width: 100%; }}

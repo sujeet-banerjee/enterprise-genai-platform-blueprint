@@ -16,6 +16,7 @@ from core.registry.model_registry import ModelRegistry
 from core.registry.pii_registry import PiiRegistry
 from core.registry.reranker_registry import RerankerRegistry
 from core.registry.retriever_registry import RetrieverRegistry
+from core.services.auth_providers import _sanitize
 from core.services.observability import SensitiveDataRedactor
 
 
@@ -42,6 +43,7 @@ class IntrospectionService:
         guardrails_config_path: Optional[Path] = None,
         tenants_config_path: Optional[Path] = None,
         identity_config_path: Optional[Path] = None,
+        auth_providers_config_path: Optional[Path] = None,
         attribution_config_path: Optional[Path] = None,
         acl_config_path: Optional[Path] = None,
     ):
@@ -61,6 +63,9 @@ class IntrospectionService:
         )
         self.identity_config_path = (
             Path(identity_config_path) if identity_config_path else None
+        )
+        self.auth_providers_config_path = (
+            Path(auth_providers_config_path) if auth_providers_config_path else None
         )
         self.attribution_config_path = (
             Path(attribution_config_path) if attribution_config_path else None
@@ -112,6 +117,9 @@ class IntrospectionService:
             "guardrails": _read_yaml(self.guardrails_config_path),
             "tenants": _read_yaml(self.tenants_config_path),
             "identity": identity_view,
+            "auth_providers": _sanitize(
+                _read_yaml(self.auth_providers_config_path), display=True
+            ),
             "attribution": _read_yaml(self.attribution_config_path),
             "acl": _read_yaml(self.acl_config_path),
         }

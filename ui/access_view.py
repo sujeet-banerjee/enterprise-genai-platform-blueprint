@@ -7,7 +7,7 @@ imports; all values are escaped at render time and secrets are masked.
 from __future__ import annotations
 
 from html import escape
-from typing import Any, Dict, Iterable, List, Mapping, Sequence
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
 
 from ui.components import (
     badge_markdown,
@@ -49,6 +49,15 @@ CAPABILITY_NOTES: Mapping[str, str] = {
 ADMIN_EFFECTIVE_CAPABILITIES: frozenset[str] = frozenset({"admin", "rebuild"})
 OTHER_GROUP = "Other grants"
 _MAX_TEXT = 160
+
+WIREFRAME_MOCKUP_LABEL = "Illustrative mock-up"
+WIREFRAME_HINT = "HTTP-only console"
+WIREFRAME_KPI_SECTION = "Identity and access KPIs"
+WIREFRAME_PERSONA_SECTION = "Current persona"
+WIREFRAME_CAPABILITIES_SECTION = "Capabilities"
+WIREFRAME_NOTES_SECTION = "What this means (plain language)"
+WIREFRAME_RAW_CAPTION = "Raw payload (redacted) - expand for full JSON"
+WIREFRAME_EMPTY_STATE = "No access context returned by /v1/access."
 
 
 def _text(value: Any) -> str:
@@ -286,3 +295,179 @@ def access_view_models(data: Any) -> Dict[str, Any]:
         "policy_markdown": policy_markdown(notes),
         "raw": redact_payload(payload),
     }
+
+
+def wireframe_kpis(data: Any) -> List[Dict[str, Any]]:
+    """Build the five KPI tiles shown in approved wireframe 251."""
+    payload = _mapping(data)
+    summary = identity_summary(payload)
+    depth = summary["top_k_max"]
+    if depth != "Unbounded":
+        depth = f"{depth} documents"
+    sign_in = "SSO session" if summary["identity_enabled"] else "API key / default"
+    return kpi_strip(
+        [
+            {
+                "label": "Access control",
+                "value": "Enabled" if summary["access_enabled"] else "Disabled",
+                "status": "success" if summary["access_enabled"] else "warning",
+            },
+            {"label": "Role", "value": summary["role"]},
+            {"label": "Sign-in", "value": sign_in},
+            {"label": "Retrieval depth", "value": depth},
+            {
+                "label": "Capabilities",
+                "value": f"{len(granted_capabilities(payload))} granted",
+            },
+        ]
+    )
+
+
+def wireframe_persona_markdown(data: Any) -> str:
+    """Render the compact three-line persona card from wireframe 251."""
+    summary = identity_summary(_mapping(data))
+    sign_in = "SSO session" if summary["identity_enabled"] else "API key / default"
+    tenant = " / ".join(
+        [summary["tenant_id"], summary["workspace"], summary["app"]]
+    )
+    depth = summary["top_k_max"]
+    if depth != "Unbounded":
+        depth = f"{depth} documents"
+    models = ", ".join(summary["allowed_models"]) or "all configured models"
+    groups = ", ".join(summary["groups"]) or "-"
+    lines = (
+        (
+            ("Role", summary["role"]),
+            ("Access control", "Enabled" if summary["access_enabled"] else "Disabled"),
+            ("Sign-in", sign_in),
+        ),
+        (("Signed in as", summary["subject"]), ("Groups", groups)),
+        (
+            ("Tenant", tenant),
+            ("Retrieval depth", depth),
+            ("Models", models),
+        ),
+    )
+    rows = "".join(
+        '<p class="genai-access-wireframe-line">'
+        + escape("     ".join(f"{label}: {value}" for label, value in line))
+        + "</p>"
+        for line in lines
+    )
+    return (
+        '<section class="genai-card genai-access-wireframe-persona">'
+        f"<h4>{escape(WIREFRAME_PERSONA_SECTION)}</h4>{rows}</section>"
+    )
+
+
+def wireframe_capabilities_markdown(data: Any) -> str:
+    """Render grouped granted/not-granted capability rows like wireframe 251."""
+    sections: List[str] = []
+    for group in capability_groups(data):
+        label = _short(group.get("label")) or "Capabilities"
+        items: List[str] = []
+        for item in group.get("items") or []:
+            state = "Granted" if item.get("allowed") else "Not granted"
+            name = _short(item.get("name")) or "capability"
+            display = (
+                f"{OTHER_GROUP} - {name}" if label == OTHER_GROUP else name
+            )
+            note = _short(item.get("note"))
+            note_html = (
+                f'<span class="genai-access-wireframe-note"> - {escape(note)}</span>'
+                if note
+                else ""
+            )
+            items.append(
+                '<li class="genai-access-wireframe-item">'
+                f'<span class="genai-access-wireframe-grant">{escape(state)}</span>'
+                f'<span class="genai-access-wireframe-name">{escape(display)}</span>'
+                f"{note_html}</li>"
+            )
+        if items:
+            sections.append(
+                '<section class="genai-card genai-access-wireframe-group">'
+                f"<h4>{escape(label)}</h4><ul>{''.join(items)}</ul></section>"
+            )
+    if not sections:
+        return '<div class="genai-card genai-muted">No capability information reported.</div>'
+    return f'<div class="genai-access-groups">{"".join(sections)}</div>'
+
+
+def wireframe_notes_markdown(data: Any) -> str:
+    """Render the wireframe's three plain-language policy notes."""
+    summary = identity_summary(_mapping(data))
+    if summary["access_enabled"]:
+        notes = ["Access control is on: every request is checked against your role."]
+    else:
+        notes = [
+            "Access control is off: requests run with the default role and no capability checks."
+        ]
+    if summary["tenant_id"] != "-":
+        notes.append(
+            f"Your data is limited to tenant {summary['tenant_id']}, "
+            f"workspace {summary['workspace']}, and app {summary['app']}."
+        )
+    else:
+        notes.append("Single-tenant mode is active; no tenant scope is reported.")
+    if summary["top_k_max"] == "Unbounded":
+        notes.append("There is no explicit limit on how many documents can be retrieved.")
+    else:
+        notes.append(
+            f"Retrieval returns at most {summary['top_k_max']} documents per request."
+        )
+    items = "".join(f"<li>{escape(note)}</li>" for note in notes)
+    return (
+        '<section class="genai-card genai-access-wireframe-notes">'
+        f"<h4>{escape(WIREFRAME_NOTES_SECTION)}</h4><ul>{items}</ul></section>"
+    )
+
+
+def wireframe_empty_state_markdown() -> str:
+    """Return the safe no-context state for wireframe 251."""
+    return (
+        '<div class="genai-card genai-access-wireframe-empty genai-muted">'
+        f"{escape(WIREFRAME_EMPTY_STATE)}</div>"
+    )
+
+
+def wireframe_access_view_models(
+    data: Any, view: Optional[Mapping[str, Any]] = None
+) -> Dict[str, Any]:
+    """Build wireframe 251 sections from the shipped ``/v1/access`` view models."""
+    payload = _mapping(data)
+    base = dict(view) if view is not None else access_view_models(payload)
+    context_keys = (
+        "enabled",
+        "role",
+        "capabilities",
+        "top_k_max",
+        "allowed_models",
+        "tenant",
+        "identity_enabled",
+        "subject",
+        "groups",
+    )
+    has_context = any(key in payload for key in context_keys)
+    result = dict(base)
+    result.update(
+        {
+            "kpis": wireframe_kpis(payload),
+            "summary_markdown": wireframe_persona_markdown(payload),
+            "capabilities_markdown": wireframe_capabilities_markdown(payload),
+            "policy_markdown": wireframe_notes_markdown(payload),
+            "notes": wireframe_notes_markdown(payload),
+            "has_context": has_context,
+            "mockup": WIREFRAME_MOCKUP_LABEL,
+            "hint": WIREFRAME_HINT,
+            "sections": {
+                "kpis": WIREFRAME_KPI_SECTION,
+                "persona": WIREFRAME_PERSONA_SECTION,
+                "capabilities": WIREFRAME_CAPABILITIES_SECTION,
+                "notes": WIREFRAME_NOTES_SECTION,
+                "raw": WIREFRAME_RAW_CAPTION,
+            },
+            "empty_state_markdown": wireframe_empty_state_markdown(),
+        }
+    )
+    return result

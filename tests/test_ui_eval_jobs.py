@@ -528,7 +528,7 @@ def test_app_wires_background_evaluation_jobs():
     assert "eval_job_id" in src
     assert "st.fragment" in src  # auto-refresh panel
     assert "run_dataset_evaluation" not in src  # synchronous path retired
-    assert "eval_dataset_run" not in src
+    assert "api.eval_dataset_run(" in src  # server-backed run polling (#399)
     tree = ast.parse(src)
     assert any(
         isinstance(node, ast.FunctionDef) and node.name == "_render_eval_job_detail"

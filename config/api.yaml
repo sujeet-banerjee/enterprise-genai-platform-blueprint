@@ -7,6 +7,13 @@
 require_api_key: false
 api_key: ""
 
+api_keys:
+  enabled: false
+  hmac_secret_env: GENAI_API_KEYS_HMAC_SECRET
+  key_prefix: gak_
+  default_roles: []
+  max_page_size: 100
+
 # Runtime component swap (issue #37). Disabled by default: the rebuild endpoint
 # returns 403 until an operator explicitly opts in here.
 allow_rebuild: false
@@ -25,10 +32,37 @@ max_batch_size: 25
 # ``parallel: true``; issue #27). Request ``max_workers`` is clamped to this.
 batch_max_workers: 4
 
+# Bounds for the filterable governance views and CSV export (issue #312).
+# ``window_max_seconds`` clamps a requested rolling window on
+# /v1/governance/status, /v1/attribution, /v1/metrics and export/series views.
+# ``export_max_rows`` caps /v1/governance/export.csv; ``series_*`` bound
+# /v1/metrics/models (bucket size, points and models returned).
+metrics:
+  window_max_seconds: 604800
+  export_max_rows: 1000
+  series_bucket_seconds: 3600
+  series_max_points: 240
+  series_max_models: 50
+
+# Bounded per-decision guardrail history (issue #313). ``max_decisions`` caps
+# retained rows (0 disables recording); ``page_size_max`` bounds
+# GET /v1/guardrails/decisions.
+guardrail_history:
+  max_decisions: 1000
+  page_size_max: 100
+
 # Upper bound for ``page_size`` on the HITL approvals queue (issue #175).
 # ``GET /v1/approvals`` rejects larger pages with a 400 ``approval_invalid``
 # envelope; the default page size is 50.
 approvals_page_size_max: 100
+
+# Upper bound for ``POST /v1/approvals:bulk-decision`` (issue #314).
+# Larger lists are rejected with a 400 ``approval_invalid`` envelope.
+approvals_bulk_max: 25
+
+# Upper bound for ``GET /v1/audit/export`` rows (issue #315). Both JSON and
+# CSV exports keep only the newest rows within this cap.
+audit_export_max_rows: 1000
 
 # Async operations (issue #279). Disabled=false keeps async endpoints available
 # with bounded in-memory execution; BaseStore persistence is honored when
@@ -39,6 +73,10 @@ operations:
   max_operations: 500
   recent_window_seconds: 3600
   store_ttl_seconds: 86400
+  # Server-side list defaults (issue #298): page_size falls back to
+  # list_limit_default and is clamped to list_limit_max. GET /v1/operations also
+  # supports kind/owner/tenant/created_after filters, deterministic sort and
+  # total/page/has_more; queued-only cancel and redacted events are always bounded.
   list_limit_default: 100
   list_limit_max: 500
 
@@ -60,3 +98,24 @@ rate_limit:
   burst: 10
   scope: auto
   in_flight_max: 4
+
+# Console feedback capture (issue #319). Bounded, redacted records keyed by
+# tenant + owner; persisted through the typed repositories (#297) when enabled.
+# Comments are truncated to ``max_comment_chars`` after redaction; ``max_items``
+# bounds a single process's fallback store. ``categories`` are case-insensitive
+# and validated on submit.
+feedback:
+  enabled: true
+  categories:
+    - general
+    - bug
+    - feature
+    - content
+    - safety
+    - other
+  max_comment_chars: 2000
+  max_screen_chars: 120
+  max_request_id_chars: 200
+  max_items: 1000
+  default_page_size: 25
+  page_size_max: 100

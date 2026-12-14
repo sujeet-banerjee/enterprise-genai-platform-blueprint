@@ -148,20 +148,28 @@ the lifespan startup hook (not at import). Endpoints:
 - `POST /v1/query` - run a query; body `{query, top_k?, include_trace?}`
 - `POST /query` - legacy alias of `/v1/query`
 - `POST /v1/query:batch` - run several queries sequentially or in parallel (`parallel: true`); per-query envelopes + summary
+- `POST /v1/operations/query`, `GET /v1/operations/{op_id}`, `GET /v1/operations`, `POST /v1/operations/{op_id}:cancel`, `GET /v1/operations/{op_id}:events` - bounded async query operations with owner/tenant scope, server-side filters/sort/pagination, queued-only cancel and redacted lifecycle events
 - `GET /v1/config` - redacted effective configuration
 - `GET /v1/models`, `/v1/embedding-models`, `/v1/retrievers`, `/v1/rerankers`, `/v1/evaluators` - introspection
 - `GET /v1/guardrails` - resolved input/output guardrail chains (previewable while disabled)
-- `GET /v1/approvals`, `GET /v1/approvals/{request_id}`, `POST /v1/approvals/{request_id}/decision` - HITL approval queue (paginated + server-side filters/sort, tenant-scoped) and approve/reject decisions (off by default; requires the `approve` capability)
+- `GET /v1/guardrails/decisions` - bounded, redacted per-decision history (filters, pagination, cache replays flagged)
+- `GET /v1/approvals`, `GET /v1/approvals/{request_id}`, `POST /v1/approvals/{request_id}/decision` - HITL approval queue (paginated + server-side filters/sort, tenant-scoped) with per-request SLA metadata and typed evidence references; `GET /v1/approvals/{request_id}/history` returns ordered redacted decisions; `POST /v1/approvals:bulk-decision` applies bounded bulk approve/reject with partial-failure results (off by default; requires the `approve` capability)
 - `POST /v1/evaluate` - run an evaluator on a query/response
+- `GET /v1/eval/datasets` - list configured evaluation datasets
+- `POST /v1/eval/datasets/{dataset_id}:run` / `GET /v1/eval/datasets/runs/{job_id}` / `POST ...:cancel|:retry|:resume` - bounded dataset evaluation jobs (progress, per-case isolation)
+- `POST /v1/feedback` / `GET /v1/feedback` / `GET /v1/feedback/summary` - submit/list/summarize redacted, tenant/owner-scoped console feedback (disabled by default)
 - `POST /v1/experiments` / `GET /v1/experiments/{exp_id}` - launch and poll experiments
 - `POST /v1/pipeline:rebuild` - runtime component swap via config overrides (gated by `api.allow_rebuild`)
-- `GET /v1/governance/status`, `GET /v1/traces/{request_id}`, `GET /v1/metrics` - governance & observability
+- `GET /v1/governance/status`, `GET /v1/traces/{request_id}`, `GET /v1/metrics`, `GET /v1/metrics/models`, `GET /v1/governance/export.csv` - governance & observability (time/app/user/model filters; redacted CSV; per-model series)
 - `GET /metrics` - Prometheus exposition (requires the optional `observability` extra; 503 otherwise)
-- `GET /v1/audit` - read the redacted append-only audit trail (`event_type`/`limit` filters); `/v1/audit/evidence`, `/v1/audit/export`, `/v1/audit/verify` and `POST /v1/audit/purge` add compliance evidence, export, chain verification and retention purge
-- `GET /v1/access` - report the calling persona's role and effective permissions
+- `GET /v1/audit` - read the redacted, tenant-scoped audit trail (`event_type`/`request_id`/`tenant`/`outcome`/time filters); `/v1/audit/evidence` adds request-scoped chain evidence, `/v1/audit/export?format=csv` adds a redacted formula-safe CSV (JSON remains default), `/v1/audit/verify` and `POST /v1/audit/purge` add chain verification and retention purge
+- `GET /v1/access` - report the calling persona's role, effective permissions, tenant scope, workspace/app and identity status
+- `GET/POST /v1/admin/auth-providers`, `GET/PATCH/DELETE /v1/admin/auth-providers/{provider_id}`, `POST /v1/admin/auth-providers/{provider_id}:test` - capability-gated registry of OIDC/SCIM/SAML-bridge providers; secrets are env references only and never echoed
+- `GET/POST /v1/admin/tenants/{tenant_id}/api-keys`, `POST .../api-keys/{key_id}:rotate`, `DELETE .../api-keys/{key_id}` - per-tenant API-key lifecycle (`X-API-Key`); raw secrets are shown once, storage keeps an HMAC digest + visible prefix only (off by default; requires `rebuild`/`admin`)
 - `GET /v1/tenants` - resolved tenant/workspace/app identity and per-tenant policy
-- `GET /v1/attribution` - request/spend totals grouped by tenant/workspace/app/user/cost_center (`tenant`, `window_seconds` filters)
-- `GET /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}`, `GET /v1/admin/users` - tenant policy admin + identity directory (requires the `admin` or `rebuild` capability)
+- `GET /v1/attribution` - request/spend totals grouped by tenant/workspace/app/user/cost_center (`tenant`, `window_seconds`, `since`, `until`, `app`, `user`, `model` filters)
+- `GET /v1/admin/tenants`, `POST /v1/admin/tenants/{tenant_id}`, `GET /v1/admin/users`, `GET/PATCH /v1/admin/users/{user_id}` - tenant policy admin + identity directory and tenant-scoped user mutation (requires `tenant_admin`/`identity_read`/`identity_write`; #316)
+- `GET/POST/PATCH/DELETE /v1/admin/roles`, `GET/POST/DELETE /v1/admin/tenants/{tenant_id}/users`, `POST /v1/admin/tenants/{tenant_id}/users/{user_id}/roles`, `GET/POST/DELETE /v1/admin/superusers`, `GET /v1/admin/organizations` - organization/tenant-scoped RBAC administration with reserved-role, capability-escalation and last-superuser guards (requires `role_*`/`identity_*`/`tenant_admin`; #301)
 - Interactive docs at `/docs`
 
 Every response carries `request_id`, `error`, `failure_type` and `failure_tags`, and the
@@ -317,9 +325,10 @@ All behaviour is driven by YAML in config/:
 - config/governance.yaml - cost/retrieval-policy governance (enabled, cost cap, safety margin)
 - config/observability.yaml - logging, redaction toggle, sensitive patterns, PII/DLP scrubbing (`pii:` block) and OTel tracing (`otel:` block), all disabled by default
 - config/prompt_config.yaml - prompt profiles
-- config/api.yaml - API key stub, rebuild gate, batch/store limits and a process-local `rate_limit:` token bucket + in-flight cap (`429 rate_limited`; disabled by default)
+- config/api.yaml - API key stub, opt-in per-tenant `api_keys:` (HMAC-digested, rotatable), rebuild gate, batch/store limits and a process-local `rate_limit:` token bucket + in-flight cap (`429 rate_limited`; disabled by default)
 - config/audit.yaml - append-only audit trail (disabled by default; optional JSONL `path`)
 - config/access_control.yaml - RBAC roles/personas, capabilities and request caps (disabled by default)
+- config/auth_providers.yaml - registry of OIDC/SCIM/SAML-bridge providers with presets, tenant scope, deterministic priority and env-only secrets (disabled by default)
 - config/resilience.yaml - provider retries, circuit breaker and LLM failover (disabled by default)
 - config/guardrails.yaml - pluggable input/output guardrail chains, incl. `injection` and `pii` providers, plus adoptable `standard`/`strict` profiles (disabled by default)
 - config/tenants.yaml - tenant/workspace model: identity, per-tenant budget caps/retrieval depth/model allow-lists, config overlays, and the identity-bound `X-Tenant-ID` override allowlist (disabled by default => implicit `default` tenant)
@@ -662,6 +671,20 @@ reranking:
   active_reranker: cross_encoder
 ```
 
+You can also override reranking per request (issue #310) without rebuilding:
+
+```bash
+curl -X POST http://localhost:8000/v1/query \
+  -H "Content-Type: application/json" \
+  -d '{"query":"What is RAG?","rerank":false,"flag_run":true}'
+```
+
+`rerank` is `true`/`false`/omitted (`null`/missing = honor `reranking.enabled`).
+`flag_run=true` stores metadata-only evidence keyed by tenant/owner/request_id
+(digests/counts/timestamps/status), never raw query, retrieved docs, or tokens.
+Responses include `rerank_applied` and `flagged`; trace/audit carry redacted
+override/flag metadata.
+
 **Enable query expansion (multi-query retrieval)** - edit `config/retrieval.yaml`:
 
 ```yaml
@@ -714,9 +737,20 @@ api_keys:
   "viewer-key": viewer
 ```
 Each request resolves its API key to a role; capabilities gate endpoints
-(e.g. `rebuild`, `audit`, `governance`), `top_k_max` caps retrieval depth for a
-persona, and `GET /v1/access` reports the caller's effective permissions. Off by
-default (all callers get every capability).
+(e.g. `rebuild`, `audit`, `governance`, `role_read`, `role_write`, `identity_read`,
+`identity_write`, `tenant_admin`, `global_superuser`), `top_k_max` caps retrieval
+depth for a persona, and `GET /v1/access` reports the caller's effective
+permissions. Off by default (all callers get every capability).
+
+With RBAC enabled, administer roles/users from the API:
+`GET/POST/PATCH/DELETE /v1/admin/roles` for custom roles,
+`GET/POST/DELETE /v1/admin/tenants/{tenant_id}/users` plus
+`POST .../users/{user_id}/roles` for tenant-scoped users, and
+`GET/POST/DELETE /v1/admin/superusers` for global superusers. `GET
+/v1/admin/organizations` summarizes organization membership. Reserved roles are
+immutable, capability escalation is rejected, and the last superuser cannot be
+removed; mutations are audited. Seed superusers through
+`access_control.superusers` or `GENAI_SUPERUSERS` (comma-separated).
 
 **Enable SSO (OIDC) + SCIM provisioning** - edit `config/identity.yaml`:
 
@@ -742,6 +776,56 @@ the next request. A `tenant` claim supplies the tenant when no `X-Tenant-ID`
 header is present. Service-account keys from `access_control.api_keys` still
 work for machine callers. SAML is supported via an OIDC bridge (direct SAML SP
 is deliberately not built in). Off by default (API-key stub unchanged).
+
+**Enable per-tenant API keys** - set an HMAC secret and edit `config/api.yaml`:
+
+```bash
+export GENAI_API_KEYS_HMAC_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+```
+
+```yaml
+api_keys:
+  enabled: true
+  hmac_secret_env: GENAI_API_KEYS_HMAC_SECRET
+  key_prefix: gak_
+  default_roles: ["viewer"]
+  max_page_size: 100
+```
+
+Create/rotate/revoke keys with the admin endpoints in `/docs`. The raw key is
+returned only at creation; only a visible prefix and HMAC digest are stored.
+Bearer tokens take precedence over `X-API-Key`, and a key's tenant must match
+`X-Tenant-ID` when tenant binding is enabled (403 otherwise). Off by default.
+
+**Register multiple IdPs / SCIM providers** - edit `config/auth_providers.yaml`:
+```yaml
+enabled: true
+default_provider: primary
+providers:
+  primary:
+    type: oidc
+    preset: keycloak
+    priority: 10
+    tenant_scope: ["*"]
+    issuer: https://idp.example.com/
+    audience: genai-platform
+    jwks_uri: https://idp.example.com/.well-known/jwks.json
+    group_role_map:
+      platform-admins: admin
+  partner:
+    type: oidc
+    priority: 1
+    tenant_scope: ["partner"]
+    issuer: https://partner-idp.example.com/
+    audience: genai-platform
+    jwks_uri: https://partner-idp.example.com/jwks
+```
+Providers are selected by tenant scope and deterministic priority; `subject`, `groups`,
+`role`, `tenant`, `workspace`, `app`, `email` and `cost_center` claims are mapped to the
+RBAC principal and attribution dimensions. Secrets must be `env:VAR` or `${VAR}` refs;
+raw tokens/keys are rejected and admin responses are redacted. Direct `type: saml` fails
+fast - use `type: saml_bridge` with `bridge_metadata`. Admin CRUD/test routes require the
+`rebuild` (or `admin`) capability. Off by default; legacy `identity.yaml` is used when disabled.
 
 **Report spend per user / cost center (attribution)** - edit
 `config/attribution.yaml`:
@@ -805,6 +889,9 @@ allow_rebuild: true
 max_batch_size: 25
 history_max_runs: 1000
 trace_store_max: 500
+guardrail_history:
+  max_decisions: 1000
+  page_size_max: 100
 ```
 
 **Enable Prometheus metrics + the Grafana pack** - install the optional extra, then scrape

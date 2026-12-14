@@ -23,6 +23,7 @@ SORTABLE_FIELDS = ("created_at", "updated_at", "request_id", "status", "action")
 ORDERS = ("asc", "desc")
 DEFAULT_PAGE_SIZE = 50
 DEFAULT_MAX_PAGE_SIZE = 200
+DEFAULT_SLA_SECONDS = 86400.0
 
 
 def _effective_updated(request: "ApprovalRequest") -> float:
@@ -63,6 +64,7 @@ class ApprovalService:
         self.clock = clock
         self.config = self._load(config_path)
         self._requests: Dict[str, ApprovalRequest] = {}
+        self._history: Dict[str, List[Dict[str, Any]]] = {}
 
     @staticmethod
     def _load(config_path: str) -> dict:
@@ -88,6 +90,27 @@ class ApprovalService:
         if decision is not None and decision.action == "require_approval":
             return True
         return "*" in actions or action in actions
+
+    def sla_seconds(self) -> float:
+        """Configured decision SLA in seconds (``hitl.sla_seconds``)."""
+        hitl = (self._cfg().get("hitl") or {})
+        try:
+            return max(0.0, float(hitl.get("sla_seconds", DEFAULT_SLA_SECONDS)))
+        except (TypeError, ValueError):
+            return DEFAULT_SLA_SECONDS
+
+    def sla_for(self, request: ApprovalRequest, now: Optional[float] = None) -> Dict[str, Any]:
+        """Return SLA metadata for an approval request (issue #314)."""
+        seconds = self.sla_seconds()
+        if seconds <= 0:
+            return {"due_at": None, "breached": False, "remaining_seconds": None}
+        due_at = request.created_at + seconds
+        current = float(self.clock() if now is None else now)
+        return {
+            "due_at": round(due_at, 6),
+            "breached": current >= due_at,
+            "remaining_seconds": max(0.0, round(due_at - current, 6)),
+        }
 
     def _new_id(self) -> str:
         return secrets.token_hex(8)
@@ -125,10 +148,15 @@ class ApprovalService:
             updated_at=created_at,
         )
         self._requests[req.request_id] = req
+        self._history[req.request_id] = []
         return req
 
     def get(self, request_id: str) -> Optional[ApprovalRequest]:
         return self._requests.get(request_id)
+
+    def decision_history(self, request_id: str) -> List[Dict[str, Any]]:
+        """Ordered decision history (oldest first) for one request (#314)."""
+        return [dict(item) for item in self._history.get(request_id, [])]
 
     def list_requests(self, status: Optional[str] = None) -> List[ApprovalRequest]:
         items = list(self._requests.values())
@@ -255,6 +283,15 @@ class ApprovalService:
         req.updated_at = req.decided_at
         req.decided_by = decided_by
         req.decision_note = note
+        self._history.setdefault(request_id, []).append(
+            {
+                "request_id": request_id,
+                "decision": status,
+                "decided_by": decided_by,
+                "note": note,
+                "decided_at": req.decided_at,
+            }
+        )
         return req
 
     def gate(self, action: str, context: Optional[Dict[str, Any]] = None, decision: Optional[PolicyDecision] = None) -> Optional[ApprovalRequest]:

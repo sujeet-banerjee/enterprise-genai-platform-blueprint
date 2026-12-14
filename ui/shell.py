@@ -7,16 +7,21 @@ the HTTP-only UI rule remains intact.
 from __future__ import annotations
 
 from html import escape
-from typing import Any, Mapping
+from typing import Any, Dict, List, Mapping
 from urllib.parse import urlsplit
 
+from ui.components import badge_model, kpi_strip, kpi_strip_markdown
 from ui.navigation import role_label
 
 PRODUCT_NAME = "Enterprise GenAI Platform Console"
 PAGE_TITLE = "Enterprise GenAI Platform Console"
 PAGE_ICON = ":material/space_dashboard:"
 SIDEBAR_MARK = "GENAI"
+SIDEBAR_PRODUCT = "Platform Console"
 DEFAULT_SCREEN = "Overview / Health"
+PALETTE_HELP_LABEL = "Palette / Help / Appearance"
+WIREFRAME_KPI_LABELS = ("API", "Config revision", "Tenant", "Model")
+WIREFRAME_NAV_LABELS = ("Start here", "Experiment", "Governance & security", "Operate")
 
 _HEALTHY_READY = {"ready", "ok", "healthy", "healthy_ok"}
 _UNHEALTHY_READY = {"not_ready", "not ready", "degraded", "error", "failed"}
@@ -131,6 +136,62 @@ def scope_view(access: Any, environment: str = "local") -> dict:
     }
 
 
+def _config_revision(ready: Any) -> str:
+    data = _data(ready)
+    components = _as_mapping(data.get("components"))
+    for source in (data, components):
+        for key in ("config_revision", "revision", "configRevision"):
+            value = source.get(key)
+            if value not in (None, ""):
+                return str(value)
+    return "-"
+
+
+def _active_model(ready: Any) -> str:
+    components = _as_mapping(_data(ready).get("components"))
+    for key in ("model", "active_model", "llm", "active_llm", "embedding_model"):
+        value = components.get(key)
+        if value not in (None, ""):
+            return str(value)
+    return "active" if _ok(ready) or _status_code(ready) in (200, 201, 204) else "-"
+
+
+def shell_kpis(health: Any, ready: Any, access: Any) -> List[Dict[str, Any]]:
+    state = health_view(health, ready)
+    scope = scope_view(access)
+    status = badge_model(state["state"])
+    status["tone"] = state["tone"]
+    return kpi_strip(
+        [
+            {
+                "label": WIREFRAME_KPI_LABELS[0],
+                "value": state["state"],
+                "hint": state["detail"],
+                "status": status,
+            },
+            {
+                "label": WIREFRAME_KPI_LABELS[1],
+                "value": _config_revision(ready),
+                "hint": "loaded config",
+            },
+            {
+                "label": WIREFRAME_KPI_LABELS[2],
+                "value": scope["tenant"],
+                "hint": scope["scope"],
+            },
+            {
+                "label": WIREFRAME_KPI_LABELS[3],
+                "value": _active_model(ready),
+                "hint": "active model",
+            },
+        ]
+    )
+
+
+def shell_kpi_strip_markdown(rows: Any) -> str:
+    return kpi_strip_markdown(rows)
+
+
 def header_view(
     screen_title: str,
     access: Any,
@@ -157,7 +218,7 @@ def header_markdown(view: Mapping[str, Any]) -> str:
     product = escape(str(data.get("product") or PRODUCT_NAME), quote=True)
     screen = escape(str(data.get("screen_title") or DEFAULT_SCREEN), quote=True)
     environment = escape(str(scope.get("environment") or "local"), quote=True)
-    role = escape(str(scope.get("role") or "admin"), quote=True)
+    role = escape(f"role: {scope.get('role') or 'admin'}", quote=True)
     rbac = escape(str(scope.get("rbac") or "RBAC off"), quote=True)
     tenant = escape(str(scope.get("scope") or "default / default"), quote=True)
     tone = escape(str(status.get("tone") or "danger"), quote=True)
@@ -179,7 +240,7 @@ def header_markdown(view: Mapping[str, Any]) -> str:
         '<div class="genai-header-chips">'
         f'<span class="genai-chip genai-chip-neutral" title="Environment">{environment}</span>'
         f'<span class="genai-chip genai-chip-neutral" title="Tenant / workspace">{tenant}</span>'
-        f'<span class="genai-chip genai-chip-neutral" title="Access role">{role} - {rbac}</span>'
+        f'<span class="genai-chip genai-chip-neutral" title="{rbac}">{role}</span>'
         f'{demo_chip}'
         f'<span class="genai-chip genai-chip-{tone}" title="{detail}">'
         f'<span class="genai-health-dot genai-dot-{tone}" aria-hidden="true"></span>{label}</span>'
@@ -192,6 +253,8 @@ def sidebar_brand_markdown() -> str:
     return (
         '<div class="genai-sidebar-brand">'
         f'<span class="genai-sidebar-mark">{escape(SIDEBAR_MARK, quote=True)}</span>'
-        f'<span class="genai-sidebar-name">{escape(PRODUCT_NAME, quote=True)}</span>'
-        "</div>"
+        '<span class="genai-sidebar-titles">'
+        f'<span class="genai-sidebar-name">{escape(SIDEBAR_PRODUCT, quote=True)}</span>'
+        f'<span class="genai-sidebar-caption genai-muted">{escape(PRODUCT_NAME, quote=True)}</span>'
+        "</span></div>"
     )

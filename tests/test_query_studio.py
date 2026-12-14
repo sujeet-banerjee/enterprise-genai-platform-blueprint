@@ -305,8 +305,14 @@ def test_result_badges_summarise_outcome_cache_and_guardrails():
         "Success",
         "Cache hit",
         "1 redaction(s)",
+        "Rerank default",
     ]
-    assert [badge["tone"] for badge in badges] == ["success", "success", "warning"]
+    assert [badge["tone"] for badge in badges] == [
+        "success",
+        "success",
+        "warning",
+        "neutral",
+    ]
 
     blocked = result_badges(
         _item(
@@ -319,6 +325,7 @@ def test_result_badges_summarise_outcome_cache_and_guardrails():
         "Failed",
         "Cache miss",
         "1 guardrail block(s)",
+        "Rerank default",
     ]
     assert blocked[0]["tone"] == "danger"
     assert blocked[2]["tone"] == "danger"

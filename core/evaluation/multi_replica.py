@@ -30,6 +30,12 @@ UNSUPPORTED_STATE_CATEGORIES = {
     "response_cache": "Process-local; tenant-scoped keys only, no cross-replica sharing.",
     "rate_limits": "Process-local token buckets; external gateway/WAF required globally.",
     "approvals": "In-memory queue; not durable across restarts.",
+    "admin_and_identity_repositories": (
+        "Admin roles, tenant users, superusers, managed API keys, auth-provider "
+        "snapshots and feedback use typed repositories on the persistence backend; "
+        "they are shared only when that backend is shared and are not exercised by "
+        "the two-replica qualification."
+    ),
     "scim_directory": "In-memory directory; external IdP required for multi-replica writes.",
     "pipeline_rebuild": "Swaps pipeline state in one process only; no cross-replica broadcast.",
     "prometheus_counters": "Per-process exposition; aggregate by scraping all replicas.",

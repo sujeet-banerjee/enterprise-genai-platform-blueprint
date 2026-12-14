@@ -23,7 +23,7 @@ from ui.workspace import reset_workspace_state
 DEMO_REQUEST_ID = "demo-request-0001"
 DEMO_QUERY = "What is retrieval augmented generation?"
 DEMO_TIMESTAMP = "2026-11-13T09:00:00+00:00"
-DEMO_EPOCH = 1763024400.0
+DEMO_EPOCH = 1794560400.0
 
 DOC_BASE_URL = (
     "https://github.com/sujeet-banerjee/enterprise-genai-platform-blueprint/blob/main/"
@@ -626,6 +626,44 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             "output": [{"provider": "deny_list", "stage": "output"}],
             "errors": [],
         }
+    if path == "/v1/guardrails/decisions":
+        decisions = [
+            {
+                "request_id": DEMO_REQUEST_ID,
+                "tenant": DEMO_TENANT,
+                "guardrail": "injection",
+                "decision": "block",
+                "stage": "input",
+                "labels": ["prompt_injection"],
+                "reason": "Instruction override detected.",
+                "timestamp": 1794560400.0,
+                "replayed": False,
+            },
+            {
+                "request_id": DEMO_REQUEST_ID,
+                "tenant": DEMO_TENANT,
+                "guardrail": "deny_list",
+                "decision": "redact",
+                "stage": "output",
+                "labels": ["pii"],
+                "reason": "Redacted sensitive value.",
+                "timestamp": 1794560401.0,
+                "replayed": True,
+            },
+        ]
+        return {
+            "decisions": decisions,
+            "total": len(decisions),
+            "page": 1,
+            "page_size": 25,
+            "pages": 1,
+            "has_more": False,
+            "filters": {},
+            "since": None,
+            "until": None,
+            "tenant": DEMO_TENANT,
+            "request_id": "",
+        }
     if path == "/v1/access":
         return {
             "enabled": True,
@@ -660,6 +698,29 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             "models": {"active_model": "demo-llm"},
             "guardrails": {"enabled": True, "profile": "standard"},
             "demo": True,
+        }
+    if path == "/v1/operations:rebuild-and-run" and method == "POST":
+        return {
+            "id": "demo-rebuild-0001",
+            "request_id": "demo-rebuild-0001",
+            "kind": "rebuild_and_run",
+            "status": "running",
+            "stage": "component_build",
+            "created_at": DEMO_EPOCH,
+            "started_at": DEMO_EPOCH,
+            "updated_at": DEMO_EPOCH,
+            "progress": {
+                "stage": "component_build",
+                "percent": 60,
+                "message": "Building candidate pipeline",
+            },
+            "tenant": DEMO_TENANT,
+            "workspace": DEMO_WORKSPACE,
+            "app": "console",
+            "result": None,
+            "error": None,
+            "failure_type": None,
+            "failure_tags": [],
         }
     if path == "/v1/operations/query" and method == "POST":
         op_id = "demo-operation-0002"
@@ -711,6 +772,89 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             "count": 2,
             "request_id": DEMO_REQUEST_ID,
         }
+    if path.startswith("/v1/operations/") and path.endswith(":cancel"):
+        op_id = path.rsplit("/", 1)[-1].removesuffix(":cancel")
+        return {
+            "id": op_id,
+            "request_id": op_id,
+            "kind": "query",
+            "status": "cancelled",
+            "stage": "cancelled",
+            "created_at": DEMO_EPOCH,
+            "updated_at": DEMO_EPOCH + 2,
+            "finished_at": DEMO_EPOCH + 2,
+            "progress": {"stage": "cancelled", "message": "Cancelled by user"},
+            "tenant": DEMO_TENANT,
+            "workspace": DEMO_WORKSPACE,
+            "app": "console",
+            "result": None,
+            "error": None,
+            "failure_type": None,
+            "failure_tags": [],
+        }
+    if path.startswith("/v1/operations/") and path.endswith(":events"):
+        op_id = path.rsplit("/", 1)[-1].removesuffix(":events")
+        return {
+            "events": [
+                {
+                    "timestamp": DEMO_EPOCH,
+                    "status": "queued",
+                    "stage": "queued",
+                    "message": "Operation accepted",
+                    "request_id": op_id,
+                    "kind": "query",
+                    "tenant": DEMO_TENANT,
+                },
+                {
+                    "timestamp": DEMO_EPOCH + 1,
+                    "status": "running",
+                    "stage": "retrieval",
+                    "message": "Retrieving documents",
+                    "request_id": op_id,
+                    "kind": "query",
+                    "tenant": DEMO_TENANT,
+                },
+            ],
+            "count": 2,
+            "request_id": op_id,
+        }
+    if path.startswith("/v1/operations/") and path.endswith("demo-rebuild-0001"):
+        op_id = "demo-rebuild-0001"
+        result = copy.deepcopy(DEMO_RESULT)
+        result["request_id"] = op_id
+        return {
+            "id": op_id,
+            "request_id": op_id,
+            "kind": "rebuild_and_run",
+            "status": "completed",
+            "stage": "completed",
+            "created_at": DEMO_EPOCH,
+            "started_at": DEMO_EPOCH,
+            "finished_at": DEMO_EPOCH + 3,
+            "updated_at": DEMO_EPOCH + 3,
+            "progress": {"stage": "completed", "percent": 100, "message": "Completed"},
+            "tenant": DEMO_TENANT,
+            "workspace": DEMO_WORKSPACE,
+            "app": "console",
+            "result": {
+                "config_revision": 7,
+                "components": {
+                    "llm": "demo-llm",
+                    "retriever": "faiss",
+                    "reranker": "demo-reranker",
+                },
+                "applied_overrides": {"similarity_metric": "cosine"},
+                "governance_overrides_applied": False,
+                "query": result,
+                "query_status": 200,
+                "error": None,
+                "failure_type": None,
+                "failure_tags": [],
+            },
+            "error": None,
+            "failure_type": None,
+            "failure_tags": [],
+        }
     if path.startswith("/v1/operations/"):
         op_id = path.rsplit("/", 1)[-1]
         result = copy.deepcopy(DEMO_RESULT)
@@ -730,6 +874,8 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             "failure_tags": [],
         }
     if path == "/v1/query" or path == "/v1/query:batch":
+        rerank = payload.get("rerank")
+        flagged = bool(payload.get("flag_run"))
         if path == "/v1/query:batch":
             queries = list(payload.get("queries") or [DEMO_QUERY])
             results = []
@@ -737,6 +883,9 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
                 item = copy.deepcopy(DEMO_RESULT)
                 item["request_id"] = f"demo-batch-{index:04d}"
                 item["query"] = query
+                item["rerank_override"] = rerank
+                item["rerank_applied"] = bool(rerank) if rerank is not None else False
+                item["flagged"] = flagged
                 results.append(item)
             return {
                 "results": results,
@@ -749,7 +898,188 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
                     "total_latency_ms": 842.0 * len(results),
                 },
             }
-        return copy.deepcopy(DEMO_RESULT)
+        item = copy.deepcopy(DEMO_RESULT)
+        item["rerank_override"] = rerank
+        item["rerank_applied"] = bool(rerank) if rerank is not None else False
+        item["flagged"] = flagged
+        return item
+    if path == "/v1/eval/datasets":
+        return {
+            "enabled": True,
+            "runs_enabled": True,
+            "default_dataset": "benchmark",
+            "count": 2,
+            "datasets": [
+                {
+                    "id": "benchmark",
+                    "name": "Built-in benchmark",
+                    "kind": "retrieval",
+                    "domain": "support",
+                    "num_cases": 2,
+                    "num_docs": 3,
+                    "available": True,
+                    "error": None,
+                },
+                {
+                    "id": "missing",
+                    "name": "Missing dataset",
+                    "kind": None,
+                    "domain": None,
+                    "num_cases": 0,
+                    "num_docs": 0,
+                    "available": False,
+                    "error": "dataset file not found",
+                },
+            ],
+        }
+    if path == "/v1/eval/datasets/benchmark:run" and method == "POST":
+        return {
+            "job_id": "demo-dataset-run-0001",
+            "dataset_id": "benchmark",
+            "status": "queued",
+            "total_cases": 2,
+            "tenant": DEMO_TENANT,
+            "created_at": DEMO_EPOCH,
+            "retry_of": None,
+            "resume_of": None,
+        }
+    if path.startswith("/v1/eval/datasets/runs/"):
+        job_id = path.split("/v1/eval/datasets/runs/", 1)[1].split(":", 1)[0]
+        if path.endswith(":retry") or path.endswith(":resume"):
+            new_id = (
+                "demo-dataset-run-0002"
+                if path.endswith(":retry")
+                else "demo-dataset-run-0003"
+            )
+            return {
+                "job_id": new_id,
+                "dataset_id": "benchmark",
+                "status": "queued",
+                "total_cases": 2,
+                "tenant": DEMO_TENANT,
+                "created_at": DEMO_EPOCH,
+                "retry_of": job_id if path.endswith(":retry") else None,
+                "resume_of": job_id if path.endswith(":resume") else None,
+            }
+        if path.endswith(":cancel"):
+            return {
+                "job_id": job_id,
+                "dataset_id": "benchmark",
+                "status": "cancelled",
+                "stage": "cancelled",
+                "progress": {
+                    "stage": "cancelled",
+                    "percent": 50,
+                    "message": "Cancelled between cases",
+                },
+                "total_cases": 2,
+                "completed_cases": 1,
+                "failed_cases": 0,
+                "aggregates": {
+                    "num_cases": 1,
+                    "completed_cases": 1,
+                    "failed_cases": 0,
+                    "metrics": {"context_precision": 0.81},
+                    "total_cost_usd": 0.00021,
+                    "total_latency_ms": 421.0,
+                },
+                "case_results": [],
+                "events": [],
+                "tenant": DEMO_TENANT,
+                "created_at": DEMO_EPOCH,
+                "cancel_requested": True,
+            }
+        completed = job_id in ("demo-dataset-run-0002", "demo-dataset-run-0003")
+        case_results = [
+            {
+                "case_index": 0,
+                "status": "completed",
+                "metrics": {
+                    "context_precision": 0.81,
+                    "answer_relevance": 0.88,
+                    "faithfulness": 0.84,
+                },
+                "num_retrieved_docs": 3,
+                "cost_usd": 0.00021,
+                "latency_ms": 421.0,
+                "failure_type": None,
+                "error": None,
+            }
+        ]
+        if not completed:
+            case_results.append(
+                {
+                    "case_index": 1,
+                    "status": "failed",
+                    "metrics": {},
+                    "num_retrieved_docs": 0,
+                    "cost_usd": 0.0,
+                    "latency_ms": 0.0,
+                    "failure_type": "retrieval_failure",
+                    "error": "Demo retrieval failure",
+                }
+            )
+        return {
+            "job_id": job_id,
+            "dataset_id": "benchmark",
+            "status": "completed" if completed else "failed",
+            "stage": "completed",
+            "progress": {
+                "stage": "completed",
+                "percent": 100,
+                "message": "Completed",
+            },
+            "total_cases": 2,
+            "completed_cases": 2 if completed else 1,
+            "failed_cases": 0 if completed else 1,
+            "aggregates": {
+                "num_cases": 2 if completed else 1,
+                "completed_cases": 2 if completed else 1,
+                "failed_cases": 0 if completed else 1,
+                "metrics": {
+                    "context_precision": 0.81,
+                    "answer_relevance": 0.88,
+                    "faithfulness": 0.84,
+                },
+                "total_cost_usd": 0.00042 if completed else 0.00021,
+                "total_latency_ms": 842.0 if completed else 421.0,
+            },
+            "case_results": case_results,
+            "events": [
+                {
+                    "timestamp": DEMO_EPOCH,
+                    "status": "running",
+                    "stage": "running_cases",
+                    "message": "Running dataset cases",
+                    "percent": 50,
+                },
+                {
+                    "timestamp": DEMO_EPOCH + 2,
+                    "status": "failed" if not completed else "completed",
+                    "stage": "completed",
+                    "message": "Completed",
+                    "percent": 100,
+                },
+            ],
+            "error": None if completed else "1 of 2 cases failed",
+            "failure_type": None if completed else "retrieval_failure",
+            "tenant": DEMO_TENANT,
+            "created_at": DEMO_EPOCH,
+            "started_at": DEMO_EPOCH,
+            "finished_at": DEMO_EPOCH + 2,
+            "updated_at": DEMO_EPOCH + 2,
+            "retry_of": (
+                "demo-dataset-run-0001"
+                if job_id == "demo-dataset-run-0002"
+                else None
+            ),
+            "resume_of": (
+                "demo-dataset-run-0001"
+                if job_id == "demo-dataset-run-0003"
+                else None
+            ),
+            "cancel_requested": False,
+        }
     if path == "/v1/evaluate":
         return {
             "evaluator": "semantic",
@@ -802,6 +1132,48 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             "retrieval_scores": [0.92, 0.84],
             "guardrail_decisions": copy.deepcopy(DEMO_RESULT["guardrail_decisions"]),
             "cache_hit": False,
+            "stages": [
+                {
+                    "name": "embedding",
+                    "start_ms": 0.0,
+                    "duration_ms": 41.0,
+                    "share_pct": 4.9,
+                    "status": "success",
+                    "span_id": "demo-span-embedding",
+                },
+                {
+                    "name": "retrieval",
+                    "start_ms": 41.0,
+                    "duration_ms": 12.0,
+                    "share_pct": 1.4,
+                    "status": "success",
+                    "span_id": "demo-span-retrieval",
+                },
+                {
+                    "name": "reranking",
+                    "start_ms": 53.0,
+                    "duration_ms": 25.0,
+                    "share_pct": 3.0,
+                    "status": "success",
+                    "span_id": "demo-span-reranking",
+                },
+                {
+                    "name": "llm_generation",
+                    "start_ms": 78.0,
+                    "duration_ms": 700.0,
+                    "share_pct": 83.1,
+                    "status": "success",
+                    "span_id": "demo-span-llm",
+                },
+                {
+                    "name": "evaluation",
+                    "start_ms": 778.0,
+                    "duration_ms": 64.0,
+                    "share_pct": 7.6,
+                    "status": "success",
+                    "span_id": "demo-span-eval",
+                },
+            ],
             "latency": {
                 "embedding": 41.0,
                 "retrieval": 12.0,
@@ -811,6 +1183,63 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
                 "total_ms": 842.0,
             },
             "observability": copy.deepcopy(DEMO_RESULT["observability"]),
+            "demo": True,
+        }
+    if path == "/v1/metrics/models":
+        return {
+            "models": [
+                {
+                    "model": "demo-llm",
+                    "requests": 1,
+                    "successes": 1,
+                    "failures": 0,
+                    "cost_usd": 0.00042,
+                    "latency_ms": {
+                        "count": 1,
+                        "mean": 700.0,
+                        "p50": 700.0,
+                        "p95": 700.0,
+                    },
+                    "series": [
+                        {
+                            "bucket_start": 0.0,
+                            "requests": 1,
+                            "failures": 0,
+                            "cost_usd": 0.00042,
+                            "mean_latency_ms": 700.0,
+                        }
+                    ],
+                }
+            ],
+            "window_seconds": 3600.0,
+            "bucket_seconds": 3600.0,
+            "max_points": 120,
+            "filters": {},
+            "tenant": DEMO_TENANT,
+            "demo": True,
+        }
+    if path == "/v1/attribution":
+        return {
+            "window_seconds": 3600.0,
+            "total_requests": 1,
+            "total_cost_usd": 0.00042,
+            "by_tenant": {
+                DEMO_TENANT: {"requests": 1, "failures": 0, "cost_usd": 0.00042}
+            },
+            "by_app": {"demo-app": {"requests": 1, "failures": 0, "cost_usd": 0.00042}},
+            "by_user": {"demo-user": {"requests": 1, "failures": 0, "cost_usd": 0.00042}},
+            "by_workspace": {},
+            "by_cost_center": {},
+            "tenant": DEMO_TENANT,
+            "demo": True,
+        }
+    if path == "/v1/governance/export.csv":
+        return {
+            "raw": (
+                "timestamp,tenant,app,user,model,outcome,cost_usd,latency_ms,request_id\n"
+                f"{DEMO_TIMESTAMP},{DEMO_TENANT},demo-app,demo-user,demo-llm,success,"
+                f"0.00042,842.0,{DEMO_REQUEST_ID}\n"
+            ),
             "demo": True,
         }
     if path == "/v1/metrics":
@@ -842,6 +1271,44 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             "by_stage": {"embedding": {"mean": 41.0}, "llm_generation": {"mean": 700.0}},
             "demo": True,
         }
+    if path == "/v1/audit/export":
+        return {
+            "schema_version": 1,
+            "exported_at": 0.0,
+            "window": {"start": None, "end": None, "tenant": DEMO_TENANT},
+            "count": 1,
+            "chain": {"ok": True},
+            "events": [
+                {
+                    "timestamp": DEMO_TIMESTAMP,
+                    "event_type": "config",
+                    "action": "demo_seed",
+                    "outcome": "success",
+                    "request_id": DEMO_REQUEST_ID,
+                    "tenant": DEMO_TENANT,
+                    "details": {},
+                }
+            ],
+            "demo": True,
+        }
+    if path == "/v1/audit/evidence":
+        return {
+            "request_id": DEMO_REQUEST_ID,
+            "tenant": DEMO_TENANT,
+            "summary": "Demo evidence pack (metadata only).",
+            "events": [
+                {
+                    "timestamp": DEMO_TIMESTAMP,
+                    "event_type": "config",
+                    "action": "demo_seed",
+                    "outcome": "success",
+                    "request_id": DEMO_REQUEST_ID,
+                    "tenant": DEMO_TENANT,
+                }
+            ],
+            "trace": None,
+            "demo": True,
+        }
     if path == "/v1/audit":
         return {
             "enabled": True,
@@ -860,9 +1327,45 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
             ],
             "demo": True,
         }
+    if path == "/v1/approvals:bulk-decision":
+        ids = [str(item) for item in (payload.get("request_ids") or [])]
+        results = [
+            {
+                "request_id": request_id,
+                "status": payload.get("decision") or "approved",
+                "applied": True,
+            }
+            for request_id in ids
+        ]
+        return {
+            "decision": payload.get("decision") or "approved",
+            "total": len(results),
+            "applied": len(results),
+            "skipped": 0,
+            "failed": 0,
+            "results": results,
+            "request_id": DEMO_REQUEST_ID,
+            "demo": True,
+        }
     if path.startswith("/v1/approvals"):
         if path.endswith("/decision"):
             return {"request_id": path.split("/")[-2], "decision": "approved", "demo": True}
+        if path.endswith("/history"):
+            request_id = path.split("/")[-2]
+            return {
+                "request_id": request_id,
+                "count": 1,
+                "decisions": [
+                    {
+                        "request_id": request_id,
+                        "decision": "approved",
+                        "decided_by": "demo-reviewer",
+                        "note": "Demo decision.",
+                        "decided_at": DEMO_EPOCH + 60,
+                    }
+                ],
+                "demo": True,
+            }
         if path.count("/") > 3:
             return {
                 "request_id": path.rsplit("/", 1)[-1],
@@ -876,6 +1379,23 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
                 "app": "console",
                 "context": {"demo": True},
                 "created_at": DEMO_EPOCH,
+                "sla": {
+                    "due_at": DEMO_EPOCH + 86400,
+                    "breached": False,
+                    "remaining_seconds": 86400,
+                },
+                "evidence": [
+                    {
+                        "kind": "trace_id",
+                        "ref": DEMO_REQUEST_ID,
+                        "label": "Demo trace",
+                    },
+                    {
+                        "kind": "audit_request",
+                        "ref": DEMO_REQUEST_ID,
+                        "label": "Demo audit",
+                    },
+                ],
                 "demo": True,
             }
         return {
@@ -900,6 +1420,23 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
                     "app": "console",
                     "context": {"demo": True},
                     "created_at": DEMO_EPOCH,
+                    "sla": {
+                        "due_at": DEMO_EPOCH + 86400,
+                        "breached": False,
+                        "remaining_seconds": 86400,
+                    },
+                    "evidence": [
+                        {
+                            "kind": "trace_id",
+                            "ref": DEMO_REQUEST_ID,
+                            "label": "Demo trace",
+                        },
+                        {
+                            "kind": "audit_request",
+                            "ref": DEMO_REQUEST_ID,
+                            "label": "Demo audit",
+                        },
+                    ],
                     "demo": True,
                 }
             ],
@@ -922,6 +1459,48 @@ def demo_fixture(path: str, method: str = "GET", payload: Optional[Mapping[str, 
         }
     if path.startswith("/v1/admin/tenants/"):
         return {"tenant": {"id": path.rsplit("/", 1)[-1]}, "proposal": True, "demo": True}
+    if path == "/v1/feedback/summary":
+        return {
+            "total": 1,
+            "ratings_count": 1,
+            "average_rating": 4.0,
+            "by_category": {"content": 1},
+            "by_screen": {"Feedback": 1},
+            "latest_at": DEMO_TIMESTAMP,
+            "tenant": DEMO_TENANT,
+            "owner": "demo-user",
+            "request_id": DEMO_REQUEST_ID,
+            "demo": True,
+        }
+    if path == "/v1/feedback":
+        if method == "POST":
+            submitted = dict(payload or {})
+            submitted.setdefault("id", "demo-feedback")
+            submitted.setdefault("created_at", DEMO_TIMESTAMP)
+            submitted.setdefault("tenant", DEMO_TENANT)
+            submitted.setdefault("owner", "demo-user")
+            return {"item": submitted, "request_id": DEMO_REQUEST_ID, "demo": True}
+        return {
+            "items": [
+                {
+                    "id": "demo-feedback",
+                    "category": "content",
+                    "rating": 4,
+                    "screen": "Feedback",
+                    "comment": "[incorrect] Demo feedback note.",
+                    "request_id": DEMO_REQUEST_ID,
+                    "tenant": DEMO_TENANT,
+                    "owner": "demo-user",
+                    "created_at": DEMO_TIMESTAMP,
+                }
+            ],
+            "total": 1,
+            "page": 1,
+            "page_size": 10,
+            "has_more": False,
+            "request_id": DEMO_REQUEST_ID,
+            "demo": True,
+        }
     if path == "/v1/admin/users":
         return {"users": [{"id": "demo-user", "role": "architect"}], "demo": True}
     if path == "/metrics":

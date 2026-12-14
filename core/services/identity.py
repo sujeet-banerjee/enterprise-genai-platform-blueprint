@@ -38,8 +38,21 @@ from core.services.access_control import AccessController
 GROUP_CLAIM_DEFAULT = "groups"
 ROLE_CLAIM_DEFAULT = "role"
 TENANT_CLAIM_DEFAULT = "tenant"
+WORKSPACE_CLAIM_DEFAULT = "workspace"
+APP_CLAIM_DEFAULT = "app"
 COST_CENTER_CLAIM_DEFAULT = "cost_center"
+SUBJECT_CLAIM_DEFAULT = "sub"
+EMAIL_CLAIM_DEFAULT = "email"
 DEFAULT_ROLE = "viewer"
+
+
+def claim_value(claims: Dict[str, Any], path: str) -> Any:
+    current: Any = claims
+    for part in str(path).split("."):
+        if not isinstance(current, dict):
+            return None
+        current = current.get(part)
+    return current
 
 
 class IdentityError(RuntimeError):
@@ -67,6 +80,8 @@ class Principal:
     role: str
     groups: List[str] = field(default_factory=list)
     tenant: Optional[str] = None
+    workspace: Optional[str] = None
+    app: Optional[str] = None
     cost_center: Optional[str] = None
     email: Optional[str] = None
     claims: Dict[str, Any] = field(default_factory=dict)
@@ -79,6 +94,8 @@ class Principal:
             "role": self.role,
             "groups": list(self.groups),
             "tenant": self.tenant,
+            "workspace": self.workspace,
+            "app": self.app,
             "cost_center": self.cost_center,
             "auth_method": self.auth_method,
         }
@@ -187,6 +204,7 @@ class ScimUser:
     active: bool = True
     external_id: Optional[str] = None
     display_name: Optional[str] = None
+    roles: List[str] = field(default_factory=list)
 
 
 class ScimDirectory:
@@ -210,13 +228,20 @@ class ScimDirectory:
         active: bool = True,
         external_id: Optional[str] = None,
         display_name: Optional[str] = None,
+        roles: Optional[Iterable[str]] = None,
     ) -> ScimUser:
+        existing = self._users.get(str(user_id))
         user = ScimUser(
             id=str(user_id),
             user_name=str(user_name),
             active=bool(active),
             external_id=str(external_id) if external_id else None,
             display_name=display_name,
+            roles=(
+                [str(role) for role in roles]
+                if roles is not None
+                else list(existing.roles if existing is not None else [])
+            ),
         )
         self._users[user.id] = user
         return user
@@ -229,6 +254,20 @@ class ScimDirectory:
 
     def users(self) -> List[ScimUser]:
         return list(self._users.values())
+
+    def set_user_roles(self, user_id: str, roles: Iterable[str]) -> bool:
+        user = self._users.get(str(user_id))
+        if user is None:
+            return False
+        user.roles = [str(role) for role in roles]
+        return True
+
+    def roles_for(self, identity: str) -> List[str]:
+        ids = self._identifiers(identity)
+        for user in self.users():
+            if user.id in ids:
+                return list(user.roles)
+        return []
 
     # -- groups -----------------------------------------------------------
     def upsert_group(
@@ -288,10 +327,14 @@ class IdentityResolver:
         enabled: bool = False,
         verifier: Optional[JwtVerifier] = None,
         access: Optional[AccessController] = None,
+        subject_claim: str = SUBJECT_CLAIM_DEFAULT,
         group_claim: str = GROUP_CLAIM_DEFAULT,
         role_claim: str = ROLE_CLAIM_DEFAULT,
         tenant_claim: str = TENANT_CLAIM_DEFAULT,
+        workspace_claim: str = WORKSPACE_CLAIM_DEFAULT,
+        app_claim: str = APP_CLAIM_DEFAULT,
         cost_center_claim: str = COST_CENTER_CLAIM_DEFAULT,
+        email_claim: str = EMAIL_CLAIM_DEFAULT,
         group_role_map: Optional[Dict[str, str]] = None,
         default_role: str = DEFAULT_ROLE,
         allow_anonymous: bool = False,
@@ -303,10 +346,14 @@ class IdentityResolver:
         self.enabled = bool(enabled)
         self.verifier = verifier
         self.access = access or AccessController(enabled=False)
+        self.subject_claim = subject_claim or SUBJECT_CLAIM_DEFAULT
         self.group_claim = group_claim or GROUP_CLAIM_DEFAULT
         self.role_claim = role_claim or ROLE_CLAIM_DEFAULT
         self.tenant_claim = tenant_claim or TENANT_CLAIM_DEFAULT
+        self.workspace_claim = workspace_claim or WORKSPACE_CLAIM_DEFAULT
+        self.app_claim = app_claim or APP_CLAIM_DEFAULT
         self.cost_center_claim = cost_center_claim or COST_CENTER_CLAIM_DEFAULT
+        self.email_claim = email_claim or EMAIL_CLAIM_DEFAULT
         self.group_role_map = {
             str(group): str(role) for group, role in (group_role_map or {}).items()
         }
@@ -321,22 +368,29 @@ class IdentityResolver:
 
     # -- role / group mapping --------------------------------------------
     def groups_for_claims(self, claims: Dict[str, Any]) -> List[str]:
-        raw = claims.get(self.group_claim) or []
+        raw = claim_value(claims, self.group_claim) or []
         if isinstance(raw, str):
             groups = [raw]
         elif isinstance(raw, (list, tuple, set)):
             groups = [str(item) for item in raw]
         else:
             groups = []
-        subject = str(claims.get("sub") or "")
+        subject = str(claim_value(claims, self.subject_claim) or "")
         scim_groups = self.directory.groups_for(subject) if subject else []
         combined = {group for group in groups if group}
         combined.update(scim_groups)
         return sorted(combined)
 
     def role_for(
-        self, groups: Sequence[str], claimed_role: Optional[str] = None
+        self,
+        groups: Sequence[str],
+        claimed_role: Optional[str] = None,
+        subject: Optional[str] = None,
     ) -> str:
+        if subject:
+            for assigned in self.directory.roles_for(subject):
+                if assigned in self.access.roles or self.access.is_builtin_role(assigned):
+                    return str(assigned)
         for group in groups:
             mapped = self.group_role_map.get(str(group))
             if mapped:
@@ -346,7 +400,7 @@ class IdentityResolver:
         return self.default_role
 
     def _principal_from_claims(self, claims: Dict[str, Any]) -> Principal:
-        subject = str(claims.get("sub") or "")
+        subject = str(claim_value(claims, self.subject_claim) or "")
         if not subject:
             raise IdentityAuthError("Token has no subject.", reason="missing_claim")
         if not self.directory.active(subject):
@@ -354,16 +408,22 @@ class IdentityResolver:
                 "Identity is deactivated.", reason="inactive_subject"
             )
         groups = self.groups_for_claims(claims)
-        claimed_role = claims.get(self.role_claim)
-        role = self.role_for(groups, str(claimed_role) if claimed_role else None)
-        tenant = claims.get(self.tenant_claim)
-        cost_center = claims.get(self.cost_center_claim)
-        email = claims.get("email") or claims.get("preferred_username")
+        claimed_role = claim_value(claims, self.role_claim)
+        role = self.role_for(
+            groups, str(claimed_role) if claimed_role else None, subject=subject
+        )
+        tenant = claim_value(claims, self.tenant_claim)
+        workspace = claim_value(claims, self.workspace_claim)
+        app = claim_value(claims, self.app_claim)
+        cost_center = claim_value(claims, self.cost_center_claim)
+        email = claim_value(claims, self.email_claim) or claims.get("preferred_username")
         return Principal(
             subject=subject,
             role=role,
             groups=groups,
             tenant=str(tenant) if tenant else None,
+            workspace=str(workspace) if workspace else None,
+            app=str(app) if app else None,
             cost_center=str(cost_center) if cost_center else None,
             email=str(email) if email else None,
             claims=dict(claims),
@@ -423,7 +483,12 @@ class IdentityResolver:
         if not self.scim_enabled:
             return False
         token = self.bearer_token(authorization)
-        return bool(token) and token in self._scim_tokens
+        if not token:
+            return False
+        if token in self._scim_tokens:
+            return True
+        verifier = getattr(self.directory, "authenticate_token", None)
+        return bool(verifier and verifier(token) is not None)
 
     # -- config -----------------------------------------------------------
     @classmethod
@@ -457,12 +522,16 @@ class IdentityResolver:
             enabled=bool(config.get("enabled", False)),
             verifier=verifier,
             access=access,
+            subject_claim=str(config.get("subject_claim", SUBJECT_CLAIM_DEFAULT)),
             group_claim=str(config.get("group_claim", GROUP_CLAIM_DEFAULT)),
             role_claim=str(config.get("role_claim", ROLE_CLAIM_DEFAULT)),
             tenant_claim=str(config.get("tenant_claim", TENANT_CLAIM_DEFAULT)),
+            workspace_claim=str(config.get("workspace_claim", WORKSPACE_CLAIM_DEFAULT)),
+            app_claim=str(config.get("app_claim", APP_CLAIM_DEFAULT)),
             cost_center_claim=str(
                 config.get("cost_center_claim", COST_CENTER_CLAIM_DEFAULT)
             ),
+            email_claim=str(config.get("email_claim", EMAIL_CLAIM_DEFAULT)),
             group_role_map=config.get("group_role_map") or {},
             default_role=str(config.get("default_role", DEFAULT_ROLE)),
             allow_anonymous=bool(config.get("allow_anonymous", False)),
